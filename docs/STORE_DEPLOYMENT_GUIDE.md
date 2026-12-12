@@ -128,7 +128,7 @@ Your signed bundle is generated at:
 
 ### 4.1 Prerequisites
 - **Apple Developer Program** membership ([developer.apple.com](https://developer.apple.com), \$99/year).
-- **Xcode** (latest stable from Mac App Store) + CocoaPods (`sudo gem install cocoapods` or `brew install cocoapods`).
+- **Xcode** (latest stable from Mac App Store). *(Note: Flutter 3.50 resolves all 10 iOS plugins in this project natively via **Swift Package Manager**, so CocoaPods / `pod install` is **not** needed.)*
 
 ### 4.2 Register Bundle ID & Capabilities
 1. Sign in to [developer.apple.com/account/resources/identifiers](https://developer.apple.com/account/resources/identifiers/list).
@@ -141,7 +141,6 @@ Your signed bundle is generated at:
 ```bash
 cd /Users/burhan/Documents/Websites/elapp-flutter
 flutter pub get
-cd ios && pod install && cd ..
 open ios/Runner.xcworkspace
 ```
 Inside Xcode:
@@ -149,7 +148,7 @@ Inside Xcode:
 2. Check **Automatically manage signing**.
 3. Select your **Team** (your Apple Developer account).
 4. Confirm **Bundle Identifier** is `ai.elapp.app`.
-5. Confirm `Runner/PrivacyInfo.xcprivacy` is listed under **Build Phases → Copy Bundle Resources** (if Xcode hasn't added it automatically, drag `ios/Runner/PrivacyInfo.xcprivacy` into the `Runner` group in Xcode and check target `Runner`).
+5. `Runner/PrivacyInfo.xcprivacy` is already pre-registered in `Runner.xcodeproj` under **Build Phases → Copy Bundle Resources**.
 
 ### 4.4 Build & Upload the Signed iOS Archive (`.ipa`)
 ```bash

@@ -35,11 +35,21 @@ Edit `.env.json` and paste the same **Clerk Publishable Key** (`pk_live_...` or 
 }
 ```
 
-Install dependencies and run on an iOS Simulator, Android Emulator, or connected phone:
+Install dependencies and run on an iOS Simulator, Android Emulator, or connected phone *(Flutter 3.50 resolves all iOS plugins natively via **Swift Package Manager**, so `pod install` is not required)*:
 
 ```bash
 flutter pub get
 flutter run --dart-define-from-file=.env.json
+```
+
+Or use the turnkey build helper script:
+
+```bash
+./scripts/build_mobile.sh run       # Run on Simulator / Emulator / Device
+./scripts/build_mobile.sh apk       # Build Android Release APK
+./scripts/build_mobile.sh aab       # Build Google Play App Bundle (.aab)
+./scripts/build_mobile.sh ios-sim   # Build iOS Simulator .app (macOS)
+./scripts/build_mobile.sh ipa       # Build signed App Store .ipa (macOS)
 ```
 
 ---
