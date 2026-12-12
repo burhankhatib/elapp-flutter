@@ -1,0 +1,572 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../config/app_config.dart';
+import '../l10n/app_language.dart';
+import 'sse_stream_parser.dart';
+
+/// Resolves authentication credentials (`Bearer <clerk_jwt>` + `X-Guest-Id`) for every API call.
+typedef AuthCredentialResolver = Future<({String? bearerToken, String guestId})>
+    Function();
+
+/// Complete typed HTTP + SSE + Multipart client for `https://elapp.ai/api/*`.
+class ElAppApiClient {
+  ElAppApiClient({
+    required AuthCredentialResolver credentialResolver,
+    http.Client? httpClient,
+    String? baseUrlOverride,
+  })  : _credentialResolver = credentialResolver,
+        _http = httpClient ?? http.Client(),
+        _baseUrl = baseUrlOverride ?? AppConfig.apiBaseUrl;
+
+  final AuthCredentialResolver _credentialResolver;
+  final http.Client _http;
+  final String _baseUrl;
+
+  Future<Map<String, String>> _buildHeaders({
+    Map<String, String>? extra,
+    bool jsonContent = false,
+  }) async {
+    final creds = await _credentialResolver();
+    return <String, String>{
+      'Accept': 'application/json',
+      'X-Guest-Id': creds.guestId,
+      if (creds.bearerToken != null && creds.bearerToken!.isNotEmpty)
+        'Authorization': 'Bearer ${creds.bearerToken}',
+      if (jsonContent) 'Content-Type': 'application/json',
+      ...?extra,
+    };
+  }
+
+  Uri _uri(String path, [Map<String, String?>? query]) {
+    final raw = Uri.parse('$_baseUrl$path');
+    if (query == null || query.isEmpty) return raw;
+    final clean = <String, String>{};
+    query.forEach((key, value) {
+      if (value != null && value.isNotEmpty) clean[key] = value;
+    });
+    return raw.replace(queryParameters: clean);
+  }
+
+  dynamic _decodeResponse(http.Response response) {
+    if (response.statusCode >= 400) {
+      String message = 'Request failed (${response.statusCode})';
+      if (response.body.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['error'] is String) {
+            message = parsed['error'] as String;
+          } else {
+            message = response.body;
+          }
+        } catch (_) {
+          message = response.body;
+        }
+      }
+      throw ElAppApiException(message, statusCode: response.statusCode);
+    }
+    if (response.body.isEmpty) return null;
+    return jsonDecode(response.body);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. Streaming AI Theological Chat & Conversation History
+  // ---------------------------------------------------------------------------
+
+  Future<String?> streamChat({
+    required List<Map<String, dynamic>> uiMessages,
+    required AppLanguage language,
+    String? conversationId,
+    String? tradition,
+    required void Function(String textDelta) onDelta,
+  }) async {
+    final creds = await _credentialResolver();
+    final request = http.Request('POST', _uri('/api/chat'));
+    request.headers.addAll({
+      'Accept': 'text/event-stream',
+      'Content-Type': 'application/json',
+      'X-Guest-Id': creds.guestId,
+      if (creds.bearerToken != null && creds.bearerToken!.isNotEmpty)
+        'Authorization': 'Bearer ${creds.bearerToken}',
+    });
+
+    request.body = jsonEncode({
+      'messages': uiMessages,
+      'conversationId': conversationId,
+      'language': language.code,
+      if (tradition != null && tradition.isNotEmpty) 'tradition': tradition,
+      if (creds.bearerToken == null) 'guestId': creds.guestId,
+    });
+
+    final streamed = await _http.send(request);
+    final resolvedConvId =
+        streamed.headers['x-conversation-id'] ?? conversationId;
+
+    if (streamed.statusCode >= 400) {
+      final errBody = await streamed.stream.bytesToString();
+      throw ElAppApiException(
+        errBody.isNotEmpty ? errBody : 'Chat request failed (${streamed.statusCode})',
+        statusCode: streamed.statusCode,
+      );
+    }
+
+    var buffer = '';
+    await for (final chunk in streamed.stream.transform(utf8.decoder)) {
+      buffer += chunk;
+      buffer = SseStreamParser.drainBuffer(buffer, onDelta);
+    }
+    SseStreamParser.drainBuffer(buffer, onDelta, flush: true);
+    return resolvedConvId;
+  }
+
+  Future<List<Map<String, dynamic>>> fetchHistory() async {
+    final creds = await _credentialResolver();
+    final res = await _http.get(
+      _uri('/api/history', {
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['type'] == 'chat' || e['type'] == null)
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> fetchConversation(String id) async {
+    final creds = await _credentialResolver();
+    final res = await _http.get(
+      _uri('/api/history', {
+        'id': id,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<void> deleteConversation(String id) async {
+    final creds = await _credentialResolver();
+    final res = await _http.delete(
+      _uri('/api/history', {
+        'id': id,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    _decodeResponse(res);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Bible Chapters, Citation Lookup & Multi-Source Scripture Search
+  // ---------------------------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> fetchBibleChapter({
+    required String book,
+    required int chapter,
+    required String version,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/bible', {
+        'book': book,
+        'chapter': '$chapter',
+        'version': version,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> searchScripture({
+    required String query,
+    required AppLanguage language,
+    String scope = 'all',
+    String? bibleVersion,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/search', {
+        'q': query,
+        'scope': scope,
+        'lang': language.code,
+        'bibleVersion':
+            bibleVersion ?? (language == AppLanguage.ar ? 'SVD' : 'ESV'),
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>?> lookupCitation({
+    required String citation,
+    required AppLanguage language,
+    String? bibleVersion,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/lookup', {
+        'citation': citation,
+        'lang': language.code,
+        'bibleVersion':
+            bibleVersion ?? (language == AppLanguage.ar ? 'SVD' : 'ESV'),
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Personal Bible Study Journey & Comparative Theology
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> fetchBibleStudy({
+    required AppLanguage language,
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.get(
+      _uri('/api/bible-study', {
+        'lang': language.code,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<Map<String, dynamic>> updateBibleStudyProgress({
+    required Map<String, dynamic> payload,
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.post(
+      _uri('/api/bible-study'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        ...payload,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<Map<String, dynamic>> generateBibleStudyLesson({
+    required AppLanguage language,
+    String customTopic = '',
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.post(
+      _uri('/api/bible-study/generate'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'lang': language.code,
+        'customTopic': customTopic,
+        'forceNew': customTopic.trim().isNotEmpty,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<String> askBibleStudyTopicQuestion({
+    required AppLanguage language,
+    required String lessonId,
+    required String topicTitle,
+    required String question,
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.post(
+      _uri('/api/bible-study/ask-topic'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'lang': language.code,
+        'lessonId': lessonId,
+        'topicTitle': topicTitle,
+        'question': question,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic>) {
+      return (data['answer'] as String?) ??
+          (data['response'] as String?) ??
+          '';
+    }
+    return '';
+  }
+
+  Future<List<Map<String, dynamic>>> fetchComparativeTopics({
+    required AppLanguage language,
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.get(
+      _uri('/api/comparative/topics', {
+        'lang': language.code,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['topics'] is List) {
+      return (data['topics'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<void> markComparativeTopicRead(String topicId) async {
+    final creds = await _credentialResolver();
+    await _http.post(
+      _uri('/api/comparative/read'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'topicId': topicId,
+        'interacted': true,
+        if (creds.bearerToken == null) 'guestId': creds.guestId,
+      }),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Library Sources, Articles, Worship Music & Edge-TTS Audio
+  // ---------------------------------------------------------------------------
+
+  Future<List<Map<String, dynamic>>> fetchLibrarySources({
+    String? category,
+    String? search,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/sources', {
+        'category': category,
+        'search': search,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['sources'] is List) {
+      return (data['sources'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> readLibrarySource({
+    required String sourceId,
+    int page = 1,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/sources/read', {
+        'id': sourceId,
+        'page': '$page',
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<List<Map<String, dynamic>>> fetchArticles() async {
+    final res = await _http.get(
+      _uri('/api/articles'),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['articles'] is List) {
+      return (data['articles'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchWorshipAlbums({
+    String query = '',
+  }) async {
+    final res = await _http.get(
+      _uri('/api/music/albums', {'q': query, 'limit': '20'}),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['albums'] is List) {
+      return (data['albums'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchWorshipAlbumSongs(
+    String albumId,
+  ) async {
+    final res = await _http.get(
+      _uri('/api/music/albums', {'albumId': albumId}),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['songs'] is List) {
+      return (data['songs'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  /// Synthesizes theological or scripture text into MP3 bytes using `/api/audio/speech`.
+  Future<Uint8List> synthesizeSpeech({
+    required String text,
+    required AppLanguage language,
+  }) async {
+    final res = await _http.post(
+      _uri('/api/audio/speech'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'text': text,
+        'lang': language.code,
+      }),
+    );
+
+    if (res.statusCode >= 400) {
+      throw ElAppApiException(
+        'Speech synthesis failed (${res.statusCode})',
+        statusCode: res.statusCode,
+      );
+    }
+
+    final contentType = res.headers['content-type'] ?? '';
+    if (contentType.contains('audio/')) {
+      return res.bodyBytes;
+    }
+
+    final data = jsonDecode(res.body);
+    if (data is Map<String, dynamic>) {
+      final b64 = (data['audio'] as String?) ??
+          (data['base64Audio'] as String?) ??
+          '';
+      if (b64.isNotEmpty) {
+        final clean = b64.contains(',') ? b64.split(',').last : b64;
+        return base64Decode(clean);
+      }
+    }
+    throw const ElAppApiException('No synthesized audio returned.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. User Preferences, Profile, Personal Files RAG & Account Deletion
+  // ---------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> fetchPreferences() async {
+    final res = await _http.get(
+      _uri('/api/preferences'),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<void> savePreferences(Map<String, dynamic> payload) async {
+    final res = await _http.post(
+      _uri('/api/preferences'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode(payload),
+    );
+    _decodeResponse(res);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchPersonalFiles() async {
+    final res = await _http.get(
+      _uri('/api/profile/files'),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['documents'] is List) {
+      return (data['documents'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<void> uploadPersonalFile({
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final creds = await _credentialResolver();
+    final request = http.MultipartRequest('POST', _uri('/api/profile/files'));
+    request.headers['X-Guest-Id'] = creds.guestId;
+    if (creds.bearerToken != null && creds.bearerToken!.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer ${creds.bearerToken}';
+    }
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await _http.send(request);
+    final response = await http.Response.fromStream(streamed);
+    _decodeResponse(response);
+  }
+
+  Future<void> deletePersonalFile(String id) async {
+    final res = await _http.delete(
+      _uri('/api/profile/files', {'id': id}),
+      headers: await _buildHeaders(),
+    );
+    _decodeResponse(res);
+  }
+
+  Future<void> deleteAccountPermanently() async {
+    final res = await _http.delete(
+      _uri('/api/mobile/account'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({'confirm': 'DELETE'}),
+    );
+    _decodeResponse(res);
+  }
+}
+
+class ElAppApiException implements Exception {
+  const ElAppApiException(this.message, {this.statusCode});
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}

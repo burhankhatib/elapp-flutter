@@ -1,0 +1,59 @@
+# EL App for iOS & Android (Flutter)
+
+Native iOS and Android client for **[EL App (elapp.ai)](https://elapp.ai)** built with Flutter, Riverpod, GoRouter, and Clerk authentication.
+
+## Key Capabilities
+
+- **Streaming Theological AI Chat (`/api/chat`, `/api/history`):** Real-time Vercel AI SDK SSE consumer with 32ms frame throttling, per-paragraph RTL/LTR Bidi markdown rendering, tappable scripture/comparative citation lookup sheets (`/api/lookup`), theological tradition selector, and synthesized read-aloud (`/api/audio/speech`).
+- **66-Book Bible Reader & Multi-Source Search (`/api/bible`, `/api/search`):** Old & New Testament picker (English & Arabic), translation selector (`ESV`, `SVD`, `KJV`, `NIV`, `NLT`), automatic offline chapter cache, stylized PNG verse share-card exporter, and cross-corpus search (Bible, Quran, Hadith, Theological Books).
+- **Personal Bible Study & Comparative Theology (`/api/bible-study*`, `/api/comparative*`):** Custom lesson generator, simplify & practical examples modes, lesson Q&A, and objective comparative theology reader.
+- **Explore & Worship Audio Dock (`/api/sources`, `/api/articles`, `/api/music*`):** Theological book library reader, articles, worship music albums/tracks, and persistent mini audio dock.
+- **Dual-Engine Clerk Authentication + Guest Mode:**
+  - Immediate Guest Mode on launch (`guest_<uuid>` stored in Keychain / EncryptedSharedPreferences).
+  - Native Clerk Frontend API (`?_is_native=1`) Email+Password, Email OTP, 2FA, and 60-second Bearer JWT auto-refresh.
+  - Secure System-Browser Google / Apple / Passkey SSO via `https://elapp.ai/mobile-auth` → single-use sign-in ticket (`elapp://oauth-callback`) with strict CSRF `state` verification.
+  - Store-compliant permanent in-app Account Deletion (`DELETE /api/mobile/account`).
+
+---
+
+## Quick Start on Your Mac (`/Users/burhan/Documents/Websites`)
+
+```bash
+cd /Users/burhan/Documents/Websites
+git clone https://github.com/burhankhatib/elapp-flutter.git
+cd elapp-flutter
+
+cp .env.example.json .env.json
+```
+
+Edit `.env.json` and paste the same **Clerk Publishable Key** (`pk_live_...` or `pk_test_...`) used by `elapp.ai`:
+
+```json
+{
+  "ELAPP_API_URL": "https://elapp.ai",
+  "CLERK_PUBLISHABLE_KEY": "pk_live_YOUR_CLERK_PUBLISHABLE_KEY"
+}
+```
+
+Install dependencies and run on an iOS Simulator, Android Emulator, or connected phone:
+
+```bash
+flutter pub get
+flutter run --dart-define-from-file=.env.json
+```
+
+---
+
+## Testing & Verification
+
+```bash
+flutter analyze
+flutter test
+```
+
+## App Identity
+
+- **App Name:** `EL App` (`ال أپ` in Arabic UI)
+- **Bundle ID (iOS) / Application ID (Android):** `ai.elapp.app`
+- **Deep-Link Scheme:** `elapp://oauth-callback`
+- **Store Deployment Guide:** See [`docs/STORE_DEPLOYMENT_GUIDE.md`](docs/STORE_DEPLOYMENT_GUIDE.md)

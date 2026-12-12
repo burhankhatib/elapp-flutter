@@ -1,0 +1,42 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+symbol-debug-info/
+
+# Environment & Signing Secrets (NEVER COMMIT)
+.env
+.env.*
+!.env.example.json
+android/key.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+ios/GoogleService-Info.plist
+android/app/google-services.json

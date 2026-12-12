@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (ignored by git) before building your Google Play release bundle:
+# keytool -genkey -v -keystore ~/elapp-upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+storePassword=REPLACE_WITH_KEYSTORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=upload
+storeFile=/Users/burhan/elapp-upload-keystore.jks
