@@ -6,57 +6,37 @@ This guide walks through every step required to take **EL App (`ai.elapp.app`)**
 
 ## 1. Local Setup & Backend Deployment (`elapp.ai`)
 
-### 1.1 Merge the Backend Mobile Auth Branch in `ahgpt2`
-Before releasing the mobile app, merge the `feat/flutter-mobile-auth` branch into `main` on [`burhankhatib/ahgpt2`](https://github.com/burhankhatib/ahgpt2) so Vercel deploys:
+### 1.1 Backend Mobile Auth (`ahgpt2`) — Already Live on `elapp.ai`
+The mobile authentication and API enhancements are already merged into `main` on [`burhankhatib/ahgpt2`](https://github.com/burhankhatib/ahgpt2) and deployed on `https://elapp.ai`:
 - Unified Clerk `Authorization: Bearer <jwt>` support across all `/api/*` endpoints (`/api/bible-study*`, `/api/comparative*`, `/api/music/playlists`, `/api/profile/*`, `/api/semantic-search`, etc.).
-- `https://elapp.ai/mobile-auth` & `POST /api/mobile/ticket` (single-use 60-second Clerk sign-in ticket handoff for Google/Apple SSO).
+- `https://elapp.ai/mobile-auth` (catch-all `/mobile-auth/sso-callback`) & `POST /api/mobile/ticket` (single-use 60-second Clerk sign-in ticket handoff for Google/Apple SSO).
 - `DELETE /api/mobile/account` (mandatory in-app account & data deletion required by Apple and Google).
 
+### 1.2 Clone `elapp-flutter` Locally
 ```bash
-cd /Users/burhan/Documents/Websites/ahgpt2
-git fetch origin
-git checkout main
-git merge origin/feat/flutter-mobile-auth
-git push origin main
-```
-
-### 1.2 Clone `elapp-flutter` into `/Users/burhan/Documents/Websites`
-```bash
-cd /Users/burhan/Documents/Websites
+mkdir -p "/Users/burhan/Documents/Websites/EL App"
+cd "/Users/burhan/Documents/Websites/EL App"
 git clone https://github.com/burhankhatib/elapp-flutter.git
 cd elapp-flutter
 cp .env.example.json .env.json
 ```
 
-Edit `/Users/burhan/Documents/Websites/elapp-flutter/.env.json` (this file is git-ignored so keys are never committed):
-```json
-{
-  "ELAPP_API_URL": "https://elapp.ai",
-  "CLERK_PUBLISHABLE_KEY": "pk_live_YOUR_PRODUCTION_CLERK_PUBLISHABLE_KEY"
-}
-```
-*(Use the exact same production `pk_live_...` publishable key configured on Vercel for `elapp.ai` so web and mobile share the same Clerk user pool.)*
+`.env.example.json` and `AppConfig` already include the live `elapp.ai` Clerk publishable key (`pk_live_Y2xlcmsuZWxhcHAuYWkk`) so web and mobile share the exact same Clerk user pool out of the box.
 
 ---
 
-## 2. Clerk Production Dashboard Configuration
+## 2. Clerk Production Dashboard Status (`clerk.elapp.ai`)
 
-Open your [Clerk Dashboard](https://dashboard.clerk.com) and select the **EL App (`elapp.ai`)** production instance:
+Already configured on **Al Hayat GPT (`elapp.ai`)** production instance (`ins_2dgeW2fSBNSl49A8Ib46MpnUfqk`):
 
-1. **Enable Native API (Required for Native Email/Password, OTP & Session Token Refresh):**
-   - Go to **Configure → Native Applications** (or **Developers → Native API**).
-   - Toggle **Enable Native API** to **ON**.
-   - Add iOS Bundle ID: `ai.elapp.app` (and your Apple Team ID once noted from developer.apple.com).
-   - Add Android Package Name: `ai.elapp.app` (and your SHA-256 certificate fingerprint from Google Play Console → *Setup → App signing*).
-2. **Verify Authentication Strategies:**
-   - Under **User & Authentication → Email, Phone, Username**: ensure **Email address**, **Password**, and **Email verification code** are enabled.
-   - Under **SSO Connections**:
-     - Keep **Google** enabled.
-     - **Enable Apple (`Sign in with Apple`)**: Apple **requires** (App Store Guideline 4.8) that any iOS app offering third-party social login (such as Google) must also offer **Sign in with Apple**. Enabling Apple in Clerk automatically makes it appear on `https://elapp.ai/mobile-auth`!
-3. **Allowed Redirect URLs:**
-   - Under **Configure → Paths / Redirect URLs**, add:
-     - `elapp://oauth-callback`
-     - `https://elapp.ai/mobile-auth`
+1. **Native API Enabled:** `native_api_enabled: true`, Android package `ai.elapp.app` registered.
+   - *Before iOS App Store submission:* Add your 10-character **Apple Team ID** + Bundle ID `ai.elapp.app` under **Configure → Native Applications**.
+   - *If enabling native Android Passkeys later:* Add your Google Play App Signing SHA-256 certificate fingerprint under **Configure → Native Applications**.
+2. **Authentication Strategies:**
+   - **Email + Password**, **Email verification code (6-digit OTP)**, and **Google SSO** are active.
+   - **Before iOS App Store submission — Enable Apple (`Sign in with Apple`)**: Apple **requires** (App Store Guideline 4.8) that any iOS app offering third-party social login (such as Google) must also offer **Sign in with Apple**. Enabling Apple in Clerk automatically makes it appear on `https://elapp.ai/mobile-auth`!
+3. **Allowed Redirect URLs (Already Allowlisted):**
+   - `elapp://`, `elapp://oauth-callback`, `https://elapp.ai/mobile-auth`, `https://elapp.ai/mobile-auth/sso-callback`
 
 ---
 
@@ -67,6 +47,8 @@ Open your [Clerk Dashboard](https://dashboard.clerk.com) and select the **EL App
   - *Note:* Individual developer accounts created after Nov 2023 must run a **Closed Test with at least 12 opted-in testers for 14 continuous days** before unlocking Production access. Organization (D-U-N-S) accounts can publish directly to Production.
 
 ### 3.2 Generate Your Production Upload Keystore
+*(Note: GitHub Actions preview APKs use `android/app/preview.keystore` so sideloaded preview builds update seamlessly in-place on test phones. For Google Play Store submission, generate a dedicated private upload keystore below—`android/key.properties` automatically takes precedence over `preview.keystore`.)*
+
 Run once on your Mac (store the `.jks` file and passwords safely in 1Password / Keychain—**outside** git):
 ```bash
 keytool -genkey -v \
@@ -75,14 +57,14 @@ keytool -genkey -v \
   -alias upload
 ```
 
-Create `/Users/burhan/Documents/Websites/elapp-flutter/android/key.properties` (already in `.gitignore`):
+Create `android/key.properties` (already in `.gitignore`):
 ```properties
 storePassword=YOUR_KEYSTORE_PASSWORD
 keyPassword=YOUR_KEY_PASSWORD
 keyAlias=upload
 storeFile=/Users/burhan/elapp-upload-keystore.jks
 ```
-`android/app/build.gradle.kts` is pre-configured to automatically detect `android/key.properties`, sign the release build, and run R8 code/resource shrinking.
+`android/app/build.gradle.kts` automatically detects `android/key.properties`, signs the release build with your private upload key, and runs R8 code/resource shrinking.
 
 ### 3.3 Build the Production Android App Bundle (`.aab`)
 ```bash

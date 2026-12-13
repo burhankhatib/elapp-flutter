@@ -2,7 +2,7 @@ import 'dart:convert';
 
 /// Compile-time and runtime configuration for EL App Mobile.
 ///
-/// Configure values safely via `--dart-define` or `--dart-define-from-file=.env.json`.
+/// Configure custom overrides via `--dart-define` or `--dart-define-from-file=.env.json`.
 /// Never store backend secret keys (`CLERK_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
 /// `OPENAI_API_KEY`, or `ahgpt_live_*`) in client configuration.
 class AppConfig {
@@ -11,19 +11,34 @@ class AppConfig {
   static const String appName = 'EL App';
   static const String appNameArabic = 'ال أپ';
   static const String bundleId = 'ai.elapp.app';
+  static const String appVersionLabel = 'v1.0.2 (Build 3)';
   static const String deepLinkScheme = 'elapp';
   static const String oauthCallbackHost = 'oauth-callback';
   static const String oauthCallbackUri = 'elapp://oauth-callback';
+
+  /// Public production Clerk publishable key for `https://clerk.elapp.ai`.
+  static const String defaultClerkPublishableKey =
+      'pk_live_Y2xlcmsuZWxhcHAuYWkk';
 
   static const String _rawApiUrl = String.fromEnvironment(
     'ELAPP_API_URL',
     defaultValue: 'https://elapp.ai',
   );
 
-  static const String clerkPublishableKey = String.fromEnvironment(
+  static const String _envClerkPublishableKey = String.fromEnvironment(
     'CLERK_PUBLISHABLE_KEY',
-    defaultValue: 'pk_live_Y2xlcmsuZWxhcHAuYWkk',
+    defaultValue: defaultClerkPublishableKey,
   );
+
+  /// Active Clerk publishable key. Automatically falls back to [defaultClerkPublishableKey]
+  /// if `--dart-define` or `.env.json` supplies an empty string or placeholder value.
+  static String get clerkPublishableKey {
+    final candidate = _envClerkPublishableKey.trim();
+    if (decodeClerkFrontendApiHost(candidate) != null) {
+      return candidate;
+    }
+    return defaultClerkPublishableKey;
+  }
 
   /// Normalized base origin without trailing slash (e.g. `https://elapp.ai`).
   static String get apiBaseUrl {

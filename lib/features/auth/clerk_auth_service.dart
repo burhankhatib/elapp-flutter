@@ -168,7 +168,11 @@ class ClerkAuthService {
       },
     );
 
-    return _handleSignInPayload(json, email: email.trim());
+    return _handleSignInPayload(
+      json,
+      email: email.trim(),
+      password: password,
+    );
   }
 
   /// Requests a passwordless 6-digit Email OTP code for Sign-In.
@@ -404,6 +408,7 @@ class ClerkAuthService {
   Future<AuthStepOutcome> _handleSignInPayload(
     Map<String, dynamic> json, {
     required String email,
+    String? password,
   }) async {
     final signInObj = _unwrapResponseObject(json);
     final status = signInObj['status'] as String? ?? '';
@@ -417,6 +422,26 @@ class ClerkAuthService {
           sessionId: session.sessionId!,
         );
       }
+    }
+
+    if (status == 'needs_first_factor' && signInId.isNotEmpty) {
+      final factors = signInObj['supported_first_factors'];
+      if (_hasStrategy(factors, 'password') &&
+          password != null &&
+          password.isNotEmpty) {
+        final factorJson = await _fapiRequest(
+          method: 'POST',
+          path: '/v1/client/sign_ins/$signInId/attempt_first_factor',
+          formBody: {
+            'strategy': 'password',
+            'password': password,
+          },
+        );
+        return _handleSignInPayload(factorJson, email: email);
+      }
+      throw const ClerkAuthException(
+        'This account uses Google or a one-time email code (no password set). Tap "Continue with Google" or "Email me a one-time sign-in code".',
+      );
     }
 
     if (status == 'needs_second_factor' && signInId.isNotEmpty) {
@@ -433,8 +458,18 @@ class ClerkAuthService {
     }
 
     throw const ClerkAuthException(
-      'Additional verification is required. Try "Continue with Google or Apple".',
+      'Additional verification is required. Tap "Continue with Google" or "Email me a one-time sign-in code".',
     );
+  }
+
+  bool _hasStrategy(Object? factors, String strategy) {
+    if (factors is! List) return false;
+    for (final factor in factors) {
+      if (factor is Map<String, dynamic> && factor['strategy'] == strategy) {
+        return true;
+      }
+    }
+    return false;
   }
 
   String? _findEmailFactorId(Object? factors) {
@@ -578,6 +613,13 @@ class ClerkAuthService {
       final errors = decoded['errors'];
       if (errors is List && errors.isNotEmpty && errors.first is Map) {
         final first = errors.first as Map;
+        final code = first['code'] as String? ?? '';
+        if (code == 'strategy_for_user_invalid' ||
+            code == 'form_password_not_set') {
+          throw const ClerkAuthException(
+            'This account signs in with Google or a one-time email code (no password set). Tap "Continue with Google" or "Email me a one-time sign-in code".',
+          );
+        }
         final msg = (first['long_message'] as String?) ??
             (first['message'] as String?) ??
             'Authentication request failed (${response.statusCode})';

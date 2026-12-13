@@ -62,12 +62,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  String? _lastConsumedTicket;
+
   void _handleIncomingUri(Uri uri) {
     final isOAuthCallback = (uri.scheme == AppConfig.deepLinkScheme &&
             uri.host == AppConfig.oauthCallbackHost) ||
         uri.path.contains('oauth-callback');
 
     if (isOAuthCallback) {
+      final ticket = uri.queryParameters['ticket']?.trim();
+      if (ticket != null && ticket.isNotEmpty) {
+        if (_lastConsumedTicket == ticket) return;
+        _lastConsumedTicket = ticket;
+      }
       ref.read(authControllerProvider.notifier).handleOAuthDeepLink(uri);
     }
   }

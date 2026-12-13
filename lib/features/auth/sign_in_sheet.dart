@@ -140,29 +140,6 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
               ),
             ),
             const SizedBox(height: 18),
-            if (!AppConfig.hasClerkPublishableKey) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colors.warning.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: colors.warning.withValues(alpha: 0.35),
-                  ),
-                ),
-                child: Text(
-                  strings.isAr
-                      ? 'ملاحظة للمطور: أضف مفتاح CLERK_PUBLISHABLE_KEY الخاص بـ elapp.ai في ملف .env.json لتفعيل تسجيل الدخول المباشر. يعمل وضع الزائر بكامل الميزات حالياً.'
-                      : 'Developer note: Add your elapp.ai CLERK_PUBLISHABLE_KEY to .env.json to enable Clerk login. Full Guest Mode is active right now.',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: colors.foreground,
-                    height: 1.4,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-            ],
             if (!isPendingCode) ...[
               OutlinedButton.icon(
                 onPressed: authState.isBusy
@@ -170,21 +147,38 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
                     : () => ref
                         .read(authControllerProvider.notifier)
                         .startBrowserSso(isSignUp: _isSignUp),
-                icon: Icon(
-                  Icons.verified_user_outlined,
-                  size: 19,
-                  color: colors.primaryCyan,
+                icon: Container(
+                  width: 24,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: colors.primaryCyan.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    'G',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: colors.primaryCyan,
+                    ),
+                  ),
                 ),
                 label: Text(
                   strings.continueWithBrowserSso,
                   style: TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: colors.foreground,
                   ),
                 ),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  side: BorderSide(color: colors.border),
+                  backgroundColor: colors.card,
+                  side: BorderSide(
+                    color: colors.primaryCyan.withValues(alpha: 0.45),
+                    width: 1.2,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(15),
                   ),
@@ -366,6 +360,16 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
                   ),
                 ),
               ),
+            const SizedBox(height: 6),
+            Text(
+              '${AppConfig.appName} ${AppConfig.appVersionLabel} · Clerk Live',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.mutedForeground.withValues(alpha: 0.75),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ],
         ),
       ),

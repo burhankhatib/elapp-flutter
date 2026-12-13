@@ -110,8 +110,8 @@ class AppStrings {
   String get signUp => isAr ? 'إنشاء حساب' : 'Create Account';
   String get signOut => isAr ? 'تسجيل الخروج' : 'Sign Out';
   String get continueWithBrowserSso => isAr
-      ? 'المتابعة عبر Google أو Apple (مصادقة آمنة)'
-      : 'Continue with Google or Apple';
+      ? 'المتابعة عبر Google'
+      : 'Continue with Google';
   String get emailLabel => isAr ? 'البريد الإلكتروني' : 'Email address';
   String get passwordLabel => isAr ? 'كلمة المرور' : 'Password';
   String get verificationCodeLabel => isAr ? 'رمز التحقق' : 'Verification code';

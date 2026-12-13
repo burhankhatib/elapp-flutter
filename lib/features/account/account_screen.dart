@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/l10n/app_language.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/el_app_logo.dart';
@@ -491,6 +492,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               ),
             ),
           ],
+          const SizedBox(height: 22),
+          Text(
+            '${AppConfig.appName} ${AppConfig.appVersionLabel} · ${AppConfig.bundleId}',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: colors.mutedForeground.withValues(alpha: 0.75),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ],
       ),
     );

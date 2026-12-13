@@ -46,6 +46,9 @@ void main() {
 
       final malicious = base64.encode(utf8.encode(r'evil.com/path$'));
       expect(AppConfig.decodeClerkFrontendApiHost('pk_test_$malicious'), isNull);
+
+      expect(AppConfig.hasClerkPublishableKey, isTrue);
+      expect(AppConfig.clerkFrontendApiBaseUrl, 'https://clerk.elapp.ai');
     });
   });
 

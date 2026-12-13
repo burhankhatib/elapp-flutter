@@ -12,6 +12,8 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val previewKeystoreFile = file("preview.keystore")
+
 android {
     namespace = "ai.elapp.app"
     compileSdk = flutter.compileSdkVersion
@@ -42,14 +44,22 @@ android {
                 storePassword = keystoreProperties.getProperty("storePassword")
             }
         }
+        if (previewKeystoreFile.exists()) {
+            create("preview") {
+                keyAlias = "preview"
+                keyPassword = "elapppreview"
+                storeFile = previewKeystoreFile
+                storePassword = "elapppreview"
+            }
+        }
     }
 
     buildTypes {
         release {
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                keystorePropertiesFile.exists() -> signingConfigs.getByName("release")
+                previewKeystoreFile.exists() -> signingConfigs.getByName("preview")
+                else -> signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

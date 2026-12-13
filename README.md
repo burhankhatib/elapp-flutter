@@ -26,12 +26,12 @@ cd elapp-flutter
 cp .env.example.json .env.json
 ```
 
-Edit `.env.json` and paste the same **Clerk Publishable Key** (`pk_live_...` or `pk_test_...`) used by `elapp.ai`:
+`.env.json` is pre-configured with `https://elapp.ai` and its public Clerk Publishable Key (`pk_live_Y2xlcmsuZWxhcHAuYWkk`), and `AppConfig` also embeds this key as a built-in fallback:
 
 ```json
 {
   "ELAPP_API_URL": "https://elapp.ai",
-  "CLERK_PUBLISHABLE_KEY": "pk_live_YOUR_CLERK_PUBLISHABLE_KEY"
+  "CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZWxhcHAuYWkk"
 }
 ```
 
