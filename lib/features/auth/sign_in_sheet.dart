@@ -27,6 +27,8 @@ class ClerkSignInSheet extends ConsumerStatefulWidget {
 }
 
 class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
+  final _firstNameController = TextEditingController();
+  final _lastNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _codeController = TextEditingController();
@@ -35,6 +37,8 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
 
   @override
   void dispose() {
+    _firstNameController.dispose();
+    _lastNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _codeController.dispose();
@@ -56,7 +60,12 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
     if (email.isEmpty || password.isEmpty) return;
 
     final ok = _isSignUp
-        ? await notifier.signUpWithPassword(email: email, password: password)
+        ? await notifier.signUpWithPassword(
+            email: email,
+            password: password,
+            firstName: _firstNameController.text,
+            lastName: _lastNameController.text,
+          )
         : await notifier.signInWithPassword(email: email, password: password);
     if (ok && mounted) Navigator.of(context).pop();
   }
@@ -201,6 +210,32 @@ class _ClerkSignInSheetState extends ConsumerState<ClerkSignInSheet> {
                 ],
               ),
               const SizedBox(height: 16),
+              if (_isSignUp) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _firstNameController,
+                        textInputAction: TextInputAction.next,
+                        decoration: InputDecoration(
+                          labelText: strings.isAr ? 'الاسم الأول' : 'First name',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _lastNameController,
+                        textInputAction: TextInputAction.next,
+                        decoration: InputDecoration(
+                          labelText: strings.isAr ? 'اسم العائلة' : 'Last name',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,

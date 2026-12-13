@@ -208,6 +208,8 @@ class ClerkAuthService {
   Future<AuthStepOutcome> signUpWithPassword({
     required String email,
     required String password,
+    String? firstName,
+    String? lastName,
   }) async {
     _requireClerkConfigured();
     final json = await _fapiRequest(
@@ -216,6 +218,10 @@ class ClerkAuthService {
       formBody: {
         'email_address': email.trim(),
         'password': password,
+        if (firstName != null && firstName.trim().isNotEmpty)
+          'first_name': firstName.trim(),
+        if (lastName != null && lastName.trim().isNotEmpty)
+          'last_name': lastName.trim(),
       },
     );
 

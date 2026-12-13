@@ -22,7 +22,7 @@ class AppConfig {
 
   static const String clerkPublishableKey = String.fromEnvironment(
     'CLERK_PUBLISHABLE_KEY',
-    defaultValue: '',
+    defaultValue: 'pk_live_Y2xlcmsuZWxhcHAuYWkk',
   );
 
   /// Normalized base origin without trailing slash (e.g. `https://elapp.ai`).

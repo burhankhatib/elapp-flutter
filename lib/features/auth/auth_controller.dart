@@ -98,12 +98,16 @@ class AuthController extends Notifier<AuthSessionState> {
   Future<bool> signUpWithPassword({
     required String email,
     required String password,
+    String? firstName,
+    String? lastName,
   }) async {
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final outcome = await _service.signUpWithPassword(
         email: email,
         password: password,
+        firstName: firstName,
+        lastName: lastName,
       );
       return await _applyOutcome(outcome);
     } catch (err) {
