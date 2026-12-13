@@ -36,7 +36,7 @@ symbol-debug-info/
 android/key.properties
 *.jks
 *.keystore
-!android/app/preview.keystore
+!**/preview.keystore
 *.p12
 *.mobileprovision
 ios/GoogleService-Info.plist
