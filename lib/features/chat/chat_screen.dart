@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/l10n/app_language.dart';
 import '../../core/l10n/bidi_text.dart';
+import '../../core/l10n/html_content_normalizer.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/el_app_logo.dart';
 import '../../core/widgets/glass_widgets.dart';
@@ -186,10 +187,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 14),
                     itemBuilder: (context, index) {
                       final msg = chatState.messages[index];
+                      String? prevQuestion;
+                      if (!msg.isUser && index > 0) {
+                        for (var i = index - 1; i >= 0; i--) {
+                          if (chatState.messages[i].isUser) {
+                            prevQuestion = chatState.messages[i].content;
+                            break;
+                          }
+                        }
+                      }
                       return _ChatMessageTile(
                         message: msg,
+                        previousUserQuestion: prevQuestion,
                         fallbackRtl: strings.language.isRtl,
                         onTapCitation: _showCitationLookupSheet,
+                        onTapFollowUp: chatState.isStreaming ? null : _send,
                       );
                     },
                   ),
@@ -339,11 +351,15 @@ class _ChatMessageTile extends ConsumerWidget {
     required this.message,
     required this.fallbackRtl,
     required this.onTapCitation,
+    this.previousUserQuestion,
+    this.onTapFollowUp,
   });
 
   final ChatMessage message;
+  final String? previousUserQuestion;
   final bool fallbackRtl;
   final void Function(String citation) onTapCitation;
+  final void Function(String question)? onTapFollowUp;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -383,9 +399,13 @@ class _ChatMessageTile extends ConsumerWidget {
       );
     }
 
+    final parsedRich = HtmlContentNormalizer.parseRichContent(message.content);
     final citations = message.isStreaming
         ? const <String>[]
         : BidiUtils.extractCitations(message.content);
+    final suggestedQuestions = message.isStreaming
+        ? const <String>[]
+        : parsedRich.suggestedQuestions;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -426,7 +446,7 @@ class _ChatMessageTile extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 10),
-          if (message.content.isEmpty && message.isStreaming)
+          if (parsedRich.isEmpty && message.isStreaming)
             Text(
               strings.isAr ? 'يبحث في المصادر...' : 'Researching sources...',
               style: TextStyle(
@@ -459,6 +479,68 @@ class _ChatMessageTile extends ConsumerWidget {
               ],
             ),
           ],
+          if (suggestedQuestions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Divider(color: colors.border, height: 1),
+            const SizedBox(height: 12),
+            BidiText(
+              parsedRich.suggestedHeader ??
+                  (strings.isAr ? 'متابعة البحث:' : 'Continue exploring:'),
+              fallbackRtl: fallbackRtl,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: colors.mutedForeground,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final q in suggestedQuestions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Material(
+                  color: colors.surfaceLow,
+                  borderRadius: BorderRadius.circular(13),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: onTapFollowUp != null ? () => onTapFollowUp!(q) : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: colors.primaryCyan.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.subdirectory_arrow_left_rounded,
+                            size: 15,
+                            color: colors.primaryCyan,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: BidiText(
+                              q,
+                              fallbackRtl: fallbackRtl,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: colors.foreground,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
           if (!message.isStreaming && message.content.isNotEmpty) ...[
             const SizedBox(height: 10),
             Row(
@@ -472,12 +554,19 @@ class _ChatMessageTile extends ConsumerWidget {
                     size: 18,
                     color: colors.mutedForeground,
                   ),
-                  onPressed: () => ref
-                      .read(audioDockControllerProvider.notifier)
-                      .speakText(
-                        text: message.content,
-                        label: 'EL App Response',
-                      ),
+                  onPressed: () {
+                    final plain =
+                        HtmlContentNormalizer.toPlainText(message.content);
+                    if (plain.isEmpty) return;
+                    ref
+                        .read(audioDockControllerProvider.notifier)
+                        .speakText(
+                          text: plain,
+                          label: strings.isAr
+                              ? 'إجابة ال أپ'
+                              : 'EL App Response',
+                        );
+                  },
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
@@ -488,7 +577,9 @@ class _ChatMessageTile extends ConsumerWidget {
                     color: colors.mutedForeground,
                   ),
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: message.content));
+                    final plain =
+                        HtmlContentNormalizer.toPlainText(message.content);
+                    Clipboard.setData(ClipboardData(text: plain));
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(strings.copied)),
                     );
@@ -496,15 +587,27 @@ class _ChatMessageTile extends ConsumerWidget {
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  tooltip: strings.shareVerse,
+                  tooltip: strings.isAr ? 'مشاركة الإجابة' : 'Share answer',
                   icon: Icon(
                     Icons.ios_share_rounded,
                     size: 17,
                     color: colors.mutedForeground,
                   ),
-                  onPressed: () => SharePlus.instance.share(
-                    ShareParams(text: message.content),
-                  ),
+                  onPressed: () {
+                    final isContentAr = BidiUtils.isParagraphRtl(
+                      message.content,
+                      fallbackRtl: strings.isAr,
+                    );
+                    final shareText = HtmlContentNormalizer.buildAiShareText(
+                      rawAnswer: message.content,
+                      userQuestion: previousUserQuestion,
+                      isArabic: isContentAr,
+                    );
+                    if (shareText.isEmpty) return;
+                    SharePlus.instance.share(
+                      ShareParams(text: shareText),
+                    );
+                  },
                 ),
               ],
             ),

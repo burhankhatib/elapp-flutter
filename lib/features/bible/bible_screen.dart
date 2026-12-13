@@ -84,22 +84,22 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: [
-            ButtonSegment<bool>(
+        titleSpacing: 14,
+        title: ElTopSegmentedBar<bool>(
+          selected: _showSearchMode,
+          onChanged: (s) => setState(() => _showSearchMode = s),
+          items: [
+            ElSegmentItem<bool>(
               value: false,
-              icon: const Icon(Icons.auto_stories_outlined, size: 17),
-              label: Text(strings.bibleReaderTab),
+              icon: Icons.auto_stories_outlined,
+              label: strings.bibleReaderTab,
             ),
-            ButtonSegment<bool>(
+            ElSegmentItem<bool>(
               value: true,
-              icon: const Icon(Icons.manage_search_rounded, size: 18),
-              label: Text(strings.scriptureSearchTab),
+              icon: Icons.manage_search_rounded,
+              label: strings.scriptureSearchTab,
             ),
           ],
-          selected: {_showSearchMode},
-          onSelectionChanged: (s) => setState(() => _showSearchMode = s.first),
         ),
         actions: [
           PopupMenuButton<String>(

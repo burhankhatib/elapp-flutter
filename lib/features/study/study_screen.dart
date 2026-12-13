@@ -85,22 +85,22 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: [
-            ButtonSegment<bool>(
+        titleSpacing: 14,
+        title: ElTopSegmentedBar<bool>(
+          selected: _showComparative,
+          onChanged: (v) => setState(() => _showComparative = v),
+          items: [
+            ElSegmentItem<bool>(
               value: false,
-              icon: const Icon(Icons.school_outlined, size: 17),
-              label: Text(strings.isAr ? 'دراسة الكتاب' : 'Bible Study'),
+              icon: Icons.school_outlined,
+              label: strings.isAr ? 'دراسة الكتاب' : 'Bible Study',
             ),
-            ButtonSegment<bool>(
+            ElSegmentItem<bool>(
               value: true,
-              icon: const Icon(Icons.balance_rounded, size: 17),
-              label: Text(strings.comparativeTheology),
+              icon: Icons.balance_rounded,
+              label: strings.comparativeTheology,
             ),
           ],
-          selected: {_showComparative},
-          onSelectionChanged: (v) => setState(() => _showComparative = v.first),
         ),
         actions: [
           IconButton(

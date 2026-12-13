@@ -11,7 +11,15 @@ class AppConfig {
   static const String appName = 'EL App';
   static const String appNameArabic = 'ال أپ';
   static const String bundleId = 'ai.elapp.app';
-  static const String appVersionLabel = 'v1.0.2 (Build 3)';
+  static const String appVersion = String.fromEnvironment(
+    'FLUTTER_BUILD_NAME',
+    defaultValue: '1.0.3',
+  );
+  static const int appBuildNumber = int.fromEnvironment(
+    'FLUTTER_BUILD_NUMBER',
+    defaultValue: 4,
+  );
+  static String get appVersionLabel => 'v$appVersion (Build $appBuildNumber)';
   static const String deepLinkScheme = 'elapp';
   static const String oauthCallbackHost = 'oauth-callback';
   static const String oauthCallbackUri = 'elapp://oauth-callback';
@@ -49,17 +57,37 @@ class AppConfig {
         : trimmed;
   }
 
-  /// Resolves relative asset paths (such as `/uploads/...` or `/images/...`) against [apiBaseUrl].
+  /// Resolves relative asset paths (such as `/uploads/...` or `/images/...`), preserves
+  /// `data:image/...;base64,...` data URIs untouched, and safely percent-encodes raw
+  /// spaces or Arabic characters in HTTP(S) media URLs.
   static String resolveUrl(String pathOrUrl) {
     final trimmed = pathOrUrl.trim();
     if (trimmed.isEmpty) return apiBaseUrl;
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (trimmed.startsWith('data:')) {
       return trimmed;
     }
-    if (trimmed.startsWith('/')) {
-      return '$apiBaseUrl$trimmed';
+    String rawUrl;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      rawUrl = trimmed;
+    } else if (trimmed.startsWith('/')) {
+      rawUrl = '$apiBaseUrl$trimmed';
+    } else {
+      rawUrl = '$apiBaseUrl/$trimmed';
     }
-    return '$apiBaseUrl/$trimmed';
+    return safeEncodeUrl(rawUrl);
+  }
+
+  /// Safely encodes spaces and non-ASCII characters (such as Arabic filenames in
+  /// audio or cover URLs) without double-encoding existing `%XX` sequences.
+  static String safeEncodeUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('data:')) return trimmed;
+    try {
+      final decoded = Uri.decodeFull(trimmed);
+      return Uri.encodeFull(decoded);
+    } catch (_) {
+      return Uri.encodeFull(trimmed);
+    }
   }
 
   /// Whether a valid Clerk publishable key (`pk_test_...` or `pk_live_...`) is configured.

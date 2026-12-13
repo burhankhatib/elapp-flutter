@@ -51,24 +51,26 @@ class ElAppApiClient {
   }
 
   dynamic _decodeResponse(http.Response response) {
+    final decodedBody =
+        response.bodyBytes.isEmpty ? '' : utf8.decode(response.bodyBytes);
     if (response.statusCode >= 400) {
       String message = 'Request failed (${response.statusCode})';
-      if (response.body.isNotEmpty) {
+      if (decodedBody.isNotEmpty) {
         try {
-          final parsed = jsonDecode(response.body);
+          final parsed = jsonDecode(decodedBody);
           if (parsed is Map && parsed['error'] is String) {
             message = parsed['error'] as String;
           } else {
-            message = response.body;
+            message = decodedBody;
           }
         } catch (_) {
-          message = response.body;
+          message = decodedBody;
         }
       }
       throw ElAppApiException(message, statusCode: response.statusCode);
     }
-    if (response.body.isEmpty) return null;
-    return jsonDecode(response.body);
+    if (decodedBody.isEmpty) return null;
+    return jsonDecode(decodedBody);
   }
 
   // ---------------------------------------------------------------------------
@@ -408,9 +410,15 @@ class ElAppApiClient {
 
   Future<List<Map<String, dynamic>>> fetchWorshipAlbums({
     String query = '',
+    int limit = 100,
+    String? artistId,
   }) async {
     final res = await _http.get(
-      _uri('/api/music/albums', {'q': query, 'limit': '20'}),
+      _uri('/api/music/albums', {
+        'q': query,
+        'limit': '$limit',
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+      }),
       headers: await _buildHeaders(),
     );
     final data = _decodeResponse(res);
@@ -421,6 +429,50 @@ class ElAppApiClient {
           .toList();
     }
     return const [];
+  }
+
+  Future<Map<String, dynamic>> searchWorshipCatalog({
+    String query = '',
+    String type = 'all',
+    int limit = 40,
+    int offset = 0,
+    String? artistId,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/music/search', {
+        'q': query,
+        'type': type,
+        'limit': '$limit',
+        'offset': '$offset',
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<String> fetchOrGenerateSongChords({
+    required String songId,
+    String? title,
+    String? artist,
+    String? lyrics,
+  }) async {
+    final res = await _http.post(
+      _uri('/api/music/chords'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'songId': songId,
+        if (title != null) 'title': title,
+        if (artist != null) 'artist': artist,
+        if (lyrics != null) 'lyrics': lyrics,
+      }),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['chords'] is String) {
+      return data['chords'] as String;
+    }
+    return '';
   }
 
   Future<List<Map<String, dynamic>>> fetchWorshipAlbumSongs(
@@ -559,6 +611,24 @@ class ElAppApiClient {
       body: jsonEncode({'confirm': 'DELETE'}),
     );
     _decodeResponse(res);
+  }
+
+  /// Checks `/api/mobile/version` for available or required app updates.
+  Future<Map<String, dynamic>> fetchMobileVersionInfo({
+    required String platform,
+    String version = AppConfig.appVersion,
+    int buildNumber = AppConfig.appBuildNumber,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/mobile/version', {
+        'platform': platform,
+        'version': version,
+        'build': '$buildNumber',
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
   }
 }
 

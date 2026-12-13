@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/l10n/app_language.dart';
 import '../../core/theme/app_tokens.dart';
+import '../../core/update/app_update_controller.dart';
 import '../../core/widgets/el_app_logo.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../auth/auth_controller.dart';
@@ -150,6 +151,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final auth = ref.watch(authControllerProvider);
     final tradition = ref.watch(chatControllerProvider).tradition;
     final bibleVersion = ref.watch(bibleControllerProvider).version;
+    final updateState = ref.watch(appUpdateControllerProvider);
 
     ref.listen(authControllerProvider, (prev, next) {
       if ((prev?.isSignedIn ?? false) == false && next.isSignedIn) {
@@ -395,7 +397,122 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             ),
           ),
 
-          // 3. Personal Files RAG (Signed-In Clerk Members)
+          // 3. App Version & In-App Update Card
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.system_update_rounded,
+                        color: colors.primaryCyan,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          strings.isAr
+                              ? 'إصدار التطبيق والتحديثات'
+                              : 'App Version & Updates',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      StatusPill(
+                        label: updateState.updateAvailable
+                            ? (strings.isAr ? 'تحديث متاح' : 'Update Available')
+                            : 'v${AppConfig.appVersion}+${AppConfig.appBuildNumber}',
+                        color: updateState.updateAvailable
+                            ? colors.warning
+                            : colors.success,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    strings.isAr
+                        ? 'الإصدار المثبّت حالياً: v${AppConfig.appVersion} (بناء ${AppConfig.appBuildNumber})'
+                        : 'Installed version: v${AppConfig.appVersion} (Build ${AppConfig.appBuildNumber})',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                  if (updateState.updateAvailable &&
+                      updateState.releaseNotes(strings.isAr) != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      updateState.releaseNotes(strings.isAr)!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.45,
+                        color: colors.foreground,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  if (updateState.isFlexibleReadyToInstall ||
+                      updateState.updateAvailable)
+                    ElPrimaryButton(
+                      useGradient: true,
+                      isLoading: updateState.isDownloadingFlexible,
+                      icon: Icons.download_rounded,
+                      label: updateState.isFlexibleReadyToInstall
+                          ? (strings.isAr
+                              ? 'إعادة التشغيل لتثبيت التحديث'
+                              : 'Restart to Finish Update')
+                          : (strings.isAr
+                              ? 'تحديث التطبيق الآن${updateState.latestVersion != null ? ' (v${updateState.latestVersion})' : ''}'
+                              : 'Update Now${updateState.latestVersion != null ? ' (v${updateState.latestVersion})' : ''}'),
+                      onPressed: () => ref
+                          .read(appUpdateControllerProvider.notifier)
+                          .triggerUpdate(),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: updateState.isManualChecking
+                          ? null
+                          : () async {
+                              final found = await ref
+                                  .read(appUpdateControllerProvider.notifier)
+                                  .checkForUpdates(userInitiated: true);
+                              if (!found && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      strings.isAr
+                                          ? 'أنت تستخدم أحدث إصدار بالفعل (v${AppConfig.appVersion}).'
+                                          : 'You are already on the latest version (v${AppConfig.appVersion}).',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                      icon: updateState.isManualChecking
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(
+                        strings.isAr
+                            ? 'التحقق من وجود تحديثات'
+                            : 'Check for Updates',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          // 4. Personal Files RAG (Signed-In Clerk Members)
           if (auth.isSignedIn) ...[
             const SizedBox(height: 16),
             Card(

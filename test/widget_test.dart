@@ -4,12 +4,16 @@ import 'package:elapp_flutter/app.dart';
 import 'package:elapp_flutter/core/config/app_config.dart';
 import 'package:elapp_flutter/core/l10n/app_language.dart';
 import 'package:elapp_flutter/core/l10n/bidi_text.dart';
+import 'package:elapp_flutter/core/l10n/html_content_normalizer.dart';
 import 'package:elapp_flutter/core/network/elapp_api_client.dart';
 import 'package:elapp_flutter/core/network/sse_stream_parser.dart';
+import 'package:elapp_flutter/core/update/app_update_controller.dart';
 import 'package:elapp_flutter/core/widgets/el_app_logo.dart';
+import 'package:elapp_flutter/core/widgets/el_media_image.dart';
 import 'package:elapp_flutter/features/auth/auth_controller.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_models.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_service.dart';
+import 'package:elapp_flutter/features/explore/audio_dock_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -277,6 +281,183 @@ void main() {
 
       // Unmount cleanly so no pending 8s logo replay timer leaks
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('renders semantic HTML AI responses visibly and strips HTML tags when sharing', (tester) async {
+      const sampleAiHtml = '''
+<h2>مقارنة أكاديمية بين مفهوم «الكلمة» في المسيحية والقرآن</h2>
+
+<p><strong>الخلاصة المركزية:</strong> التشابه اللفظي لا يعني التطابق العقائدي. في المسيحية <strong>«الكلمة» هو أقنوم الابن الأزلي</strong>. أما في القرآن، فوصف عيسى بأنه «كلمة» يُفهم غالباً باعتباره <strong>مخلوقاً بأمر الله: «كن»</strong>.</p>
+
+<table>
+  <tr><th>المحور</th><th>المسيحية</th><th>الإسلام</th></tr>
+  <tr><td>الطبيعة</td><td>أقنوم أزلي [يوحنا 1: 1]</td><td>كلمة تكوينية [القرآن 3: 45]</td></tr>
+</table>
+
+<div class="suggested-questions">
+  <h4>متابعة البحث:</h4>
+  <a className="messageButton" data-question="true">كيف استخدم يوحنا مصطلح اللوغوس؟</a>
+</div>
+''';
+
+      final parsed = HtmlContentNormalizer.parseRichContent(sampleAiHtml);
+      expect(parsed.isEmpty, isFalse);
+      expect(parsed.suggestedQuestions, ['كيف استخدم يوحنا مصطلح اللوغوس؟']);
+
+      final shareText = HtmlContentNormalizer.buildAiShareText(
+        rawAnswer: sampleAiHtml,
+        userQuestion: 'قارن بشكل أكاديمي مفهوم الكلمة في المسيحية والقرآن',
+        isArabic: true,
+      );
+      expect(shareText, isNot(contains('<h2>')));
+      expect(shareText, isNot(contains('<p>')));
+      expect(shareText, isNot(contains('<strong>')));
+      expect(shareText, isNot(contains('<table>')));
+      expect(shareText, isNot(contains('data-question')));
+      expect(shareText, contains('مقارنة أكاديمية بين مفهوم «الكلمة»'));
+      expect(shareText, contains('الخلاصة المركزية:'));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: BidiMarkdown(
+                data: sampleAiHtml,
+                fallbackRtl: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.textContaining('مقارنة أكاديمية بين مفهوم «الكلمة»'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('المحور'), findsOneWidget);
+    });
+
+    test('preserves base64 book cover data URIs and resolves 3 worship audio modes', () {
+      const tinyPngDataUri =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      expect(AppConfig.resolveUrl(tinyPngDataUri), equals(tinyPngDataUri));
+      expect(ElMediaImage.decodeDataUri(tinyPngDataUri), isNotNull);
+
+      final song = WorshipSongItem.fromJson(const {
+        'id': 'song_1',
+        'title': 'Amazing Grace',
+        'title_ar': 'نعمة عجيبة',
+        'song_url': 'https://cdn.elapp.ai/songs/full track.mp3',
+        'instrumental_url': 'https://cdn.elapp.ai/songs/instrumental.mp3',
+        'vocals_url': 'https://cdn.elapp.ai/songs/vocals.mp3',
+        'lyrics_ar': 'نعمة الله العجيبة خلصت مثلي أنا',
+      });
+
+      expect(song.hasLyrics, isTrue);
+      expect(song.displayLyrics(true), contains('نعمة الله العجيبة'));
+      expect(song.availableModes, [
+        WorshipTrackMode.full,
+        WorshipTrackMode.instrumental,
+        WorshipTrackMode.vocals,
+      ]);
+      expect(
+        song.resolvedUrlForMode(WorshipTrackMode.full),
+        'https://cdn.elapp.ai/songs/full%20track.mp3',
+      );
+      expect(
+        song.resolvedUrlForMode(WorshipTrackMode.instrumental),
+        'https://cdn.elapp.ai/songs/instrumental.mp3',
+      );
+      expect(
+        song.resolvedUrlForMode(WorshipTrackMode.vocals),
+        'https://cdn.elapp.ai/songs/vocals.mp3',
+      );
+    });
+
+    test('evaluates mobile app semver and build updates accurately', () async {
+      expect(
+        AppUpdateEvaluator.compareRelease(
+          versionA: '1.0.0',
+          buildA: 1,
+          versionB: '1.0.1',
+          buildB: 2,
+        ),
+        -1,
+      );
+      expect(
+        AppUpdateEvaluator.compareRelease(
+          versionA: '1.0.1',
+          buildA: 2,
+          versionB: '1.0.1',
+          buildB: 2,
+        ),
+        0,
+      );
+      expect(
+        AppUpdateEvaluator.compareRelease(
+          versionA: '1.1.0',
+          buildA: 3,
+          versionB: '1.0.9',
+          buildB: 12,
+        ),
+        1,
+      );
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/mobile/version') {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'success': true,
+                'latestVersion': '1.0.2',
+                'latestBuildNumber': 3,
+                'minRequiredVersion': '1.0.0',
+                'minRequiredBuildNumber': 1,
+                'releaseNotes': {
+                  'en': 'New worship lyrics studio',
+                  'ar': 'تحديث مشغل الترانيم',
+                },
+                'evaluation': {
+                  'recommendedUrl':
+                      'https://play.google.com/store/apps/details?id=ai.elapp.app',
+                },
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_test_123'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final found = await container
+          .read(appUpdateControllerProvider.notifier)
+          .checkForUpdates(
+            currentVersion: '1.0.1',
+            currentBuildNumber: 2,
+          );
+      expect(found, isTrue);
+
+      final state = container.read(appUpdateControllerProvider);
+      expect(state.updateAvailable, isTrue);
+      expect(state.forceUpdate, isFalse);
+      expect(state.latestVersion, '1.0.2');
+      expect(state.releaseNotes(true), 'تحديث مشغل الترانيم');
     });
   });
 }
