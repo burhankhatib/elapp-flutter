@@ -29,10 +29,84 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   bool _loadingFiles = false;
   bool _uploadingFile = false;
 
+  final _displayNameCtrl = TextEditingController();
+  final _personalInstructionsCtrl = TextEditingController();
+  bool _loadingProfile = false;
+  bool _savingProfile = false;
+
   @override
   void initState() {
     super.initState();
-    Future.microtask(_loadPersonalFilesIfSignedIn);
+    Future.microtask(_loadSignedInData);
+  }
+
+  @override
+  void dispose() {
+    _displayNameCtrl.dispose();
+    _personalInstructionsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSignedInData() async {
+    await Future.wait([
+      _loadPersonalFilesIfSignedIn(),
+      _loadProfileIfSignedIn(),
+    ]);
+  }
+
+  Future<void> _loadProfileIfSignedIn() async {
+    final auth = ref.read(authControllerProvider);
+    if (!auth.isSignedIn) return;
+    setState(() => _loadingProfile = true);
+    try {
+      final profile = await ref.read(elAppApiClientProvider).fetchProfile();
+      if (mounted) {
+        final name = (profile['name'] as String?) ?? '';
+        final prefsMap = profile['personalInstructionPrefs'];
+        final advText = prefsMap is Map
+            ? ((prefsMap['advancedText'] as String?) ?? '')
+            : '';
+        final instructions = advText.isNotEmpty
+            ? advText
+            : ((profile['personalInstructions'] as String?) ?? '');
+        _displayNameCtrl.text = name == 'Guest' ? '' : name;
+        _personalInstructionsCtrl.text = instructions;
+        setState(() => _loadingProfile = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingProfile = false);
+    }
+  }
+
+  Future<void> _saveProfileAndMemory() async {
+    if (_savingProfile) return;
+    final strings = ref.read(appStringsProvider);
+    setState(() => _savingProfile = true);
+    try {
+      await ref.read(elAppApiClientProvider).saveProfile({
+        'name': _displayNameCtrl.text.trim(),
+        'personalInstructions': _personalInstructionsCtrl.text.trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              strings.isAr
+                  ? 'تم حفظ تفضيلاتك الشخصية بنجاح.'
+                  : 'Personal AI preferences saved.',
+            ),
+          ),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingProfile = false);
+    }
   }
 
   Future<void> _loadPersonalFilesIfSignedIn() async {
@@ -151,11 +225,16 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final auth = ref.watch(authControllerProvider);
     final tradition = ref.watch(chatControllerProvider).tradition;
     final bibleVersion = ref.watch(bibleControllerProvider).version;
+    final fontScale = ref.watch(readingFontScaleProvider);
     final updateState = ref.watch(appUpdateControllerProvider);
+    final availableBibleVersions = bibleVersionsForLanguage(
+      currentLang,
+      ensureIncludedCode: bibleVersion,
+    );
 
     ref.listen(authControllerProvider, (prev, next) {
       if ((prev?.isSignedIn ?? false) == false && next.isSignedIn) {
-        _loadPersonalFilesIfSignedIn();
+        _loadSignedInData();
       }
     });
 
@@ -318,6 +397,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<AppLanguage>(
+                    key: ValueKey('lang_${currentLang.code}'),
                     initialValue: currentLang,
                     decoration: InputDecoration(
                       labelText: strings.languageLabel,
@@ -348,6 +428,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<TheologicalTradition>(
+                    key: ValueKey('trad_${tradition.apiValue}_${strings.isAr}'),
                     initialValue: tradition,
                     decoration: InputDecoration(
                       labelText: strings.traditionLabel,
@@ -368,13 +449,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
+                    key: ValueKey('bible_${bibleVersion}_${currentLang.code}'),
                     initialValue: bibleVersion,
                     decoration: InputDecoration(
                       labelText: strings.preferredBibleLabel,
                       prefixIcon: const Icon(Icons.menu_book_outlined),
                     ),
                     items: [
-                      for (final v in kBibleVersions)
+                      for (final v in availableBibleVersions)
                         DropdownMenuItem(
                           value: v.code,
                           child: Text(v.label),
@@ -383,14 +465,40 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     onChanged: (v) {
                       if (v != null) {
                         ref.read(bibleControllerProvider.notifier).selectVersion(v);
-                        if (auth.isSignedIn) {
-                          ref
-                              .read(elAppApiClientProvider)
-                              .savePreferences({'preferredBibleVersion': v})
-                              .catchError((_) {});
-                        }
                       }
                     },
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Icon(Icons.format_size_rounded, size: 19),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          strings.textSizeLabel,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${(fontScale * 100).round()}%',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: colors.primaryCyan,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: fontScale,
+                    min: 0.85,
+                    max: 1.40,
+                    divisions: 11,
+                    onChanged: (v) =>
+                        ref.read(readingFontScaleProvider.notifier).setScale(v),
                   ),
                 ],
               ),
@@ -512,8 +620,72 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             ),
           ),
 
-          // 4. Personal Files RAG (Signed-In Clerk Members)
+          // 4. Personal AI Instructions & Profile Memory + Personal Files RAG
           if (auth.isSignedIn) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.psychology_outlined,
+                          color: colors.primaryCyan,
+                          size: 21,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            strings.personalAiInstructionsTitle,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_loadingProfile)
+                      const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else ...[
+                      TextField(
+                        controller: _displayNameCtrl,
+                        decoration: InputDecoration(
+                          labelText:
+                              strings.isAr ? 'الاسم المعروض' : 'Display Name',
+                          prefixIcon: const Icon(Icons.person_outline_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _personalInstructionsCtrl,
+                        minLines: 3,
+                        maxLines: 5,
+                        decoration: InputDecoration(
+                          alignLabelWithHint: true,
+                          hintText: strings.personalAiInstructionsHint,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ElPrimaryButton(
+                        useGradient: true,
+                        isLoading: _savingProfile,
+                        icon: Icons.save_outlined,
+                        label: strings.saveProfile,
+                        onPressed: _saveProfileAndMemory,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
             Card(
               child: Padding(

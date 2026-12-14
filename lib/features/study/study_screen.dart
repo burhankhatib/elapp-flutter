@@ -1,8 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n/app_language.dart';
 import '../../core/l10n/bidi_text.dart';
+import '../../core/l10n/html_content_normalizer.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../auth/auth_controller.dart';
@@ -52,6 +53,33 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
       await ref
           .read(studyControllerProvider.notifier)
           .generateNewLesson(customTopic: submitted);
+    }
+  }
+
+  Future<void> _generatePersonalComparative() async {
+    final strings = ref.read(appStringsProvider);
+    final convId = ref.read(chatControllerProvider).conversationId;
+    final ok = await ref
+        .read(studyControllerProvider.notifier)
+        .generatePersonalComparativeTopic(conversationId: convId);
+    if (!mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isAr
+                ? 'تم توليد دراسة لاهوتية مقارنة جديدة بناءً على أسئلتك.'
+                : 'Generated a new personalized comparative theology study.',
+          ),
+        ),
+      );
+    } else {
+      final err = ref.read(studyControllerProvider).errorMessage;
+      if (err != null && err.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
+      }
     }
   }
 
@@ -129,7 +157,24 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                   : const Icon(Icons.auto_awesome_rounded),
               label: Text(strings.generateNextLesson),
             )
-          : null,
+          : FloatingActionButton.extended(
+              onPressed: studyState.isGeneratingComparative
+                  ? null
+                  : _generatePersonalComparative,
+              backgroundColor: colors.primaryCyan,
+              foregroundColor: colors.primaryForeground,
+              icon: studyState.isGeneratingComparative
+                  ? SizedBox(
+                      width: 17,
+                      height: 17,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.primaryForeground,
+                      ),
+                    )
+                  : const Icon(Icons.auto_awesome_rounded),
+              label: Text(strings.generateComparativeStudy),
+            ),
       body: _showComparative
           ? _buildComparativeList(studyState, strings, colors)
           : _buildBibleStudyList(studyState, strings, colors),
@@ -160,18 +205,61 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
       );
     }
 
+    final profile = state.studyProfile;
+    final totalXp = (profile?['total_xp'] as num?)?.toInt() ?? 0;
+    final streak = (profile?['current_streak'] as num?)?.toInt() ?? 0;
+    final completedCount = (profile?['lessons_completed'] as num?)?.toInt() ?? 0;
+
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-      itemCount: state.lessons.length,
+      itemCount: state.lessons.length + (profile != null ? 1 : 0),
       separatorBuilder: (_, __) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
+      itemBuilder: (context, rawIndex) {
+        if (profile != null && rawIndex == 0) {
+          return GlassPanel(
+            blurSigma: 0,
+            backgroundColor: colors.card,
+            borderColor: colors.primaryCyan.withValues(alpha: 0.28),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _StudyStatItem(
+                  icon: Icons.bolt_rounded,
+                  value: '$totalXp XP',
+                  label: strings.isAr ? 'النقاط' : 'Experience',
+                  colors: colors,
+                ),
+                _StudyStatItem(
+                  icon: Icons.local_fire_department_rounded,
+                  value: '$streak',
+                  label: strings.isAr ? 'أيام متتالية' : 'Day Streak',
+                  colors: colors,
+                ),
+                _StudyStatItem(
+                  icon: Icons.task_alt_rounded,
+                  value: '$completedCount',
+                  label: strings.isAr ? 'دروس مكتملة' : 'Completed',
+                  colors: colors,
+                ),
+              ],
+            ),
+          );
+        }
+
+        final index = profile != null ? rawIndex - 1 : rawIndex;
         final lesson = state.lessons[index];
         final title = (lesson['title'] as String?) ?? 'Lesson ${index + 1}';
-        final subtitle = (lesson['subtitle'] as String?) ??
+        final scriptureRef = (lesson['core_scripture_ref'] as String?) ??
             (lesson['scripture_reference'] as String?) ??
             '';
+        final subtitle = (lesson['concise_summary'] as String?) ??
+            (lesson['subtitle'] as String?) ??
+            scriptureRef;
+        final courseTitle = (lesson['course_title'] as String?) ?? '';
         final status = (lesson['userStatus'] as String?) ?? 'unlocked';
         final isCompleted = status == 'completed';
+        final quizCompleted = lesson['quizCompleted'] == true;
 
         return Card(
           child: InkWell(
@@ -194,8 +282,7 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                       isCompleted
                           ? Icons.check_circle_rounded
                           : Icons.menu_book_rounded,
-                      color:
-                          isCompleted ? colors.success : colors.primaryCyan,
+                      color: isCompleted ? colors.success : colors.primaryCyan,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -203,6 +290,23 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (courseTitle.isNotEmpty || scriptureRef.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              [
+                                if (courseTitle.isNotEmpty) courseTitle,
+                                if (scriptureRef.isNotEmpty) scriptureRef,
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: colors.primaryCyan,
+                              ),
+                            ),
+                          ),
                         BidiText(
                           title,
                           style: TextStyle(
@@ -220,6 +324,19 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                             style: TextStyle(
                               fontSize: 13,
                               color: colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                        if (quizCompleted) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            strings.isAr
+                                ? '✓ تم اجتياز الاختبار (${lesson['quizScore'] ?? 0}/${lesson['quizTotal'] ?? 3})'
+                                : '✓ Quiz completed (${lesson['quizScore'] ?? 0}/${lesson['quizTotal'] ?? 3})',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.success,
                             ),
                           ),
                         ],
@@ -259,7 +376,7 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
     }
 
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
       itemCount: state.comparativeTopics.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
@@ -268,10 +385,14 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
             (topic['concept'] as String?) ??
             'Topic';
         final category = (topic['category'] as String?) ?? '';
-        final summary = (topic['summary'] as String?) ??
+        final rawSummary = (topic['concept'] as String?) ??
+            (topic['summary'] as String?) ??
+            (topic['christian_text'] as String?) ??
             (topic['christian_view'] as String?) ??
             '';
+        final summary = HtmlContentNormalizer.toPlainText(rawSummary);
         final isRead = topic['isRead'] == true;
+        final isGenerated = topic['is_generated'] == true;
 
         return Card(
           child: InkWell(
@@ -284,8 +405,14 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                 children: [
                   Row(
                     children: [
-                      if (category.isNotEmpty)
-                        StatusPill(label: category),
+                      if (category.isNotEmpty) StatusPill(label: category),
+                      if (isGenerated) ...[
+                        const SizedBox(width: 6),
+                        StatusPill(
+                          label: strings.isAr ? 'مخصّص لك' : 'Personalized',
+                          icon: Icons.auto_awesome_rounded,
+                        ),
+                      ],
                       const Spacer(),
                       if (isRead)
                         Icon(
@@ -304,7 +431,7 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                       color: colors.foreground,
                     ),
                   ),
-                  if (summary.isNotEmpty) ...[
+                  if (summary.isNotEmpty && summary != title) ...[
                     const SizedBox(height: 6),
                     BidiText(
                       summary,
@@ -327,6 +454,52 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
   }
 }
 
+class _StudyStatItem extends StatelessWidget {
+  const _StudyStatItem({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.colors,
+  });
+
+  final IconData icon;
+  final String value;
+  final String label;
+  final ElAppColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: colors.primaryCyan),
+            const SizedBox(width: 4),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+                color: colors.foreground,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: colors.mutedForeground,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _BibleStudyLessonReaderSheet extends ConsumerStatefulWidget {
   const _BibleStudyLessonReaderSheet({required this.lesson});
 
@@ -341,6 +514,10 @@ class _BibleStudyLessonReaderSheetState
     extends ConsumerState<_BibleStudyLessonReaderSheet> {
   bool _showSimplified = false;
   bool _showExamples = false;
+  bool _showQuiz = false;
+  final Map<int, int> _selectedAnswers = {};
+  bool _quizSubmitted = false;
+
   final _questionController = TextEditingController();
   String? _topicAnswer;
   bool _asking = false;
@@ -349,6 +526,41 @@ class _BibleStudyLessonReaderSheetState
   void dispose() {
     _questionController.dispose();
     super.dispose();
+  }
+
+  List<Map<String, dynamic>> get _quizQuestions {
+    final raw = widget.lesson['quick_test'];
+    if (raw is List) {
+      return raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  String _formatPracticalExamples(dynamic rawExamples) {
+    if (rawExamples is String) return rawExamples;
+    if (rawExamples is List) {
+      final buf = StringBuffer();
+      for (final item in rawExamples) {
+        if (item is Map) {
+          final title = (item['title'] as String?) ?? '';
+          final context = (item['context'] as String?) ?? '';
+          final story = (item['story'] as String?) ?? '';
+          final takeaway = (item['takeaway'] as String?) ?? '';
+          if (title.isNotEmpty) {
+            buf.writeln(
+              '### $title${context.isNotEmpty ? ' ($context)' : ''}\n',
+            );
+          }
+          if (story.isNotEmpty) buf.writeln('$story\n');
+          if (takeaway.isNotEmpty) buf.writeln('> **$takeaway**\n');
+        }
+      }
+      return buf.toString().trim();
+    }
+    return '';
   }
 
   Future<void> _askLessonQuestion() async {
@@ -380,26 +592,53 @@ class _BibleStudyLessonReaderSheetState
     }
   }
 
+  int _computeQuizScore(List<Map<String, dynamic>> questions) {
+    var score = 0;
+    for (var i = 0; i < questions.length; i++) {
+      final correctIdx = (questions[i]['correctIndex'] as num?)?.toInt() ?? 0;
+      if (_selectedAnswers[i] == correctIdx) {
+        score += 1;
+      }
+    }
+    return score;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
+    final isAr = strings.isAr;
     final lesson = widget.lesson;
+    final lessonId = (lesson['id'] as String?) ?? '';
 
     final title = (lesson['title'] as String?) ?? 'Bible Study Lesson';
-    final scriptureRef = (lesson['scripture_reference'] as String?) ?? '';
-    final scriptureText = (lesson['scripture_text'] as String?) ?? '';
-    final mainContent = (lesson['explanation'] as String?) ??
-        (lesson['content'] as String?) ??
-        (lesson['summary'] as String?) ??
+    final scriptureRef = (lesson['core_scripture_ref'] as String?) ??
+        (lesson['scripture_reference'] as String?) ??
         '';
-    final simplified = (lesson['simplified_explanation'] as String?) ?? '';
-    final examples = (lesson['practical_examples'] as String?) ??
-        (lesson['application'] as String?) ??
+    final scriptureText = (lesson['core_scripture_text'] as String?) ??
+        (lesson['scripture_text'] as String?) ??
         '';
 
+    final deepDive = (lesson['deep_dive_html'] as String?) ??
+        (lesson['explanation'] as String?) ??
+        (lesson['content'] as String?) ??
+        (lesson['concise_summary'] as String?) ??
+        (lesson['summary'] as String?) ??
+        '';
+    final keyPoints = lesson['key_points'] is List
+        ? (lesson['key_points'] as List).whereType<String>().toList()
+        : const <String>[];
+    final culturalBridge = (lesson['cultural_bridge_note'] as String?) ?? '';
+    final simplified = (lesson['simplified_answer'] as String?) ??
+        (lesson['simplified_explanation'] as String?) ??
+        '';
+    final examples = _formatPracticalExamples(
+      lesson['practical_examples'] ?? lesson['application'],
+    );
+    final quizQuestions = _quizQuestions;
+
     return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.88,
+      height: MediaQuery.sizeOf(context).height * 0.90,
       child: Padding(
         padding: EdgeInsets.only(
           left: 20,
@@ -443,31 +682,104 @@ class _BibleStudyLessonReaderSheetState
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 if (simplified.isNotEmpty)
                   FilterChip(
                     label: Text(strings.simplifyLesson),
                     selected: _showSimplified,
-                    onSelected: (v) => setState(() => _showSimplified = v),
+                    onSelected: (v) {
+                      setState(() => _showSimplified = v);
+                      if (v && lessonId.isNotEmpty) {
+                        ref
+                            .read(studyControllerProvider.notifier)
+                            .recordLessonEvent(lessonId, eventType: 'simplify');
+                      }
+                    },
                   ),
                 if (examples.isNotEmpty)
                   FilterChip(
                     label: Text(strings.practicalExamples),
                     selected: _showExamples,
-                    onSelected: (v) => setState(() => _showExamples = v),
+                    onSelected: (v) {
+                      setState(() => _showExamples = v);
+                      if (v && lessonId.isNotEmpty) {
+                        ref
+                            .read(studyControllerProvider.notifier)
+                            .recordLessonEvent(lessonId, eventType: 'examples');
+                      }
+                    },
+                  ),
+                if (quizQuestions.isNotEmpty)
+                  FilterChip(
+                    avatar: const Icon(Icons.quiz_outlined, size: 16),
+                    label: Text(strings.takeQuiz),
+                    selected: _showQuiz,
+                    onSelected: (v) => setState(() => _showQuiz = v),
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            if (keyPoints.isNotEmpty && !_showSimplified) ...[
+              const SizedBox(height: 14),
+              GlassPanel(
+                blurSigma: 0,
+                backgroundColor: colors.surfaceLow,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final pt in keyPoints)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '• ',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                color: colors.primaryCyan,
+                              ),
+                            ),
+                            Expanded(
+                              child: BidiText(
+                                pt,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  height: 1.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
             BidiMarkdown(
               data: _showSimplified && simplified.isNotEmpty
                   ? simplified
-                  : mainContent,
+                  : deepDive,
               fallbackRtl: strings.language.isRtl,
             ),
+            if (culturalBridge.isNotEmpty && !_showSimplified) ...[
+              const SizedBox(height: 14),
+              GlassPanel(
+                blurSigma: 0,
+                backgroundColor:
+                    colors.primaryCyan.withValues(alpha: colors.isDark ? 0.09 : 0.06),
+                borderColor: colors.primaryCyan.withValues(alpha: 0.25),
+                child: BidiMarkdown(
+                  data: culturalBridge,
+                  fallbackRtl: strings.language.isRtl,
+                ),
+              ),
+            ],
             if (_showExamples && examples.isNotEmpty) ...[
               const SizedBox(height: 14),
               GlassPanel(
@@ -479,6 +791,68 @@ class _BibleStudyLessonReaderSheetState
                 ),
               ),
             ],
+            if (_showQuiz && quizQuestions.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Divider(color: colors.border),
+              const SizedBox(height: 12),
+              Text(
+                strings.takeQuiz,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                  color: colors.foreground,
+                ),
+              ),
+              const SizedBox(height: 12),
+              for (var qIdx = 0; qIdx < quizQuestions.length; qIdx++) ...[
+                _buildQuizQuestionCard(
+                  qIdx: qIdx,
+                  questionMap: quizQuestions[qIdx],
+                  colors: colors,
+                  isAr: isAr,
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (!_quizSubmitted)
+                ElPrimaryButton(
+                  useGradient: true,
+                  icon: Icons.fact_check_outlined,
+                  label: isAr
+                      ? 'تحقق من الإجابات وإتمام الدرس'
+                      : 'Check Answers & Complete Lesson',
+                  onPressed: _selectedAnswers.length < quizQuestions.length
+                      ? null
+                      : () {
+                          final score = _computeQuizScore(quizQuestions);
+                          setState(() => _quizSubmitted = true);
+                          if (lessonId.isNotEmpty) {
+                            ref
+                                .read(studyControllerProvider.notifier)
+                                .markLessonCompleted(
+                                  lessonId,
+                                  quizScore: score,
+                                  quizTotal: quizQuestions.length,
+                                );
+                          }
+                        },
+                )
+              else
+                GlassPanel(
+                  blurSigma: 0,
+                  backgroundColor: colors.success.withValues(alpha: 0.12),
+                  borderColor: colors.success.withValues(alpha: 0.35),
+                  child: Text(
+                    isAr
+                        ? 'نتيجتك: ${_computeQuizScore(quizQuestions)} من ${quizQuestions.length} — تم تسجيل تقدمك ونقاط الخبرة!'
+                        : 'Score: ${_computeQuizScore(quizQuestions)} / ${quizQuestions.length} — XP & lesson completion saved!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: colors.success,
+                    ),
+                  ),
+                ),
+            ],
             const SizedBox(height: 20),
             Divider(color: colors.border),
             const SizedBox(height: 12),
@@ -486,7 +860,7 @@ class _BibleStudyLessonReaderSheetState
               controller: _questionController,
               onSubmitted: (_) => _askLessonQuestion(),
               decoration: InputDecoration(
-                hintText: strings.isAr
+                hintText: isAr
                     ? 'اسأل سؤالاً حول هذا الدرس...'
                     : 'Ask a question about this lesson...',
                 suffixIcon: IconButton(
@@ -513,22 +887,125 @@ class _BibleStudyLessonReaderSheetState
               ),
             ],
             const SizedBox(height: 20),
-            ElPrimaryButton(
-              label: strings.isAr ? 'إتمام الدرس' : 'Mark Lesson Completed',
-              icon: Icons.check_circle_outline_rounded,
-              useGradient: true,
-              onPressed: () {
-                final id = (lesson['id'] as String?) ?? '';
-                if (id.isNotEmpty) {
-                  ref
-                      .read(studyControllerProvider.notifier)
-                      .markLessonCompleted(id);
-                }
-                Navigator.of(context).pop();
-              },
-            ),
+            if (!_showQuiz)
+              ElPrimaryButton(
+                label: quizQuestions.isNotEmpty
+                    ? strings.takeQuiz
+                    : (isAr ? 'إتمام الدرس' : 'Mark Lesson Completed'),
+                icon: quizQuestions.isNotEmpty
+                    ? Icons.quiz_outlined
+                    : Icons.check_circle_outline_rounded,
+                useGradient: true,
+                onPressed: () {
+                  if (quizQuestions.isNotEmpty) {
+                    setState(() => _showQuiz = true);
+                    return;
+                  }
+                  if (lessonId.isNotEmpty) {
+                    ref
+                        .read(studyControllerProvider.notifier)
+                        .markLessonCompleted(lessonId);
+                  }
+                  Navigator.of(context).pop();
+                },
+              ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildQuizQuestionCard({
+    required int qIdx,
+    required Map<String, dynamic> questionMap,
+    required ElAppColors colors,
+    required bool isAr,
+  }) {
+    final questionText = (questionMap['question'] as String?) ?? '';
+    final options = questionMap['options'] is List
+        ? (questionMap['options'] as List).map((e) => '$e').toList()
+        : const <String>[];
+    final correctIndex = (questionMap['correctIndex'] as num?)?.toInt() ?? 0;
+    final explanation = (questionMap['explanation'] as String?) ?? '';
+    final picked = _selectedAnswers[qIdx];
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          BidiText(
+            '${qIdx + 1}. $questionText',
+            style: const TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (var optIdx = 0; optIdx < options.length; optIdx++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _quizSubmitted
+                    ? null
+                    : () => setState(() => _selectedAnswers[qIdx] = optIdx),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _quizSubmitted
+                        ? (optIdx == correctIndex
+                            ? colors.success.withValues(alpha: 0.14)
+                            : (picked == optIdx
+                                ? colors.danger.withValues(alpha: 0.12)
+                                : colors.surfaceLow))
+                        : (picked == optIdx
+                            ? colors.primaryCyan.withValues(alpha: 0.15)
+                            : colors.surfaceLow),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _quizSubmitted
+                          ? (optIdx == correctIndex
+                              ? colors.success
+                              : (picked == optIdx
+                                  ? colors.danger
+                                  : colors.border))
+                          : (picked == optIdx
+                              ? colors.primaryCyan
+                              : colors.border),
+                    ),
+                  ),
+                  child: BidiText(
+                    options[optIdx],
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_quizSubmitted && explanation.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            BidiText(
+              explanation,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: colors.mutedForeground,
+                height: 1.45,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -543,23 +1020,46 @@ class _ComparativeTopicSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
+    final isAr = strings.isAr;
 
     final title = (topic['title'] as String?) ??
         (topic['concept'] as String?) ??
         'Comparative Study';
-    final christianView = (topic['christian_view'] as String?) ??
+    final concept = (topic['concept'] as String?) ?? '';
+
+    final christianHeading = (topic['christian_heading'] as String?) ??
+        (isAr ? 'المنظور الكتابي المسيحي' : 'Biblical / Christian Perspective');
+    final christianView = (topic['christian_text'] as String?) ??
+        (topic['christian_view'] as String?) ??
         (topic['biblical_perspective'] as String?) ??
         '';
-    final islamicView = (topic['islamic_view'] as String?) ??
+    final christianQuote = (topic['christian_quote'] as String?) ?? '';
+    final christianRef = (topic['christian_ref'] as String?) ?? '';
+    final christianPillars = topic['christian_pillars'] is List
+        ? (topic['christian_pillars'] as List).map((e) => '$e').toList()
+        : const <String>[];
+
+    final islamicHeading = (topic['islam_heading'] as String?) ??
+        (isAr
+            ? 'المنظور في التراث الإسلامي'
+            : 'Perspective in Islamic Tradition');
+    final islamicView = (topic['islam_text'] as String?) ??
+        (topic['islamic_view'] as String?) ??
         (topic['quranic_perspective'] as String?) ??
         '';
+    final islamicQuote = (topic['islam_quote'] as String?) ?? '';
+    final islamicRef = (topic['islam_ref'] as String?) ?? '';
+    final islamicPillars = topic['islam_pillars'] is List
+        ? (topic['islam_pillars'] as List).map((e) => '$e').toList()
+        : const <String>[];
+
     final analysis = (topic['comparative_analysis'] as String?) ??
         (topic['content'] as String?) ??
         (topic['summary'] as String?) ??
         '';
 
     return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.85,
+      height: MediaQuery.sizeOf(context).height * 0.88,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
         child: ListView(
@@ -572,38 +1072,104 @@ class _ComparativeTopicSheet extends ConsumerWidget {
                 color: colors.foreground,
               ),
             ),
+            if (concept.isNotEmpty && concept != title) ...[
+              const SizedBox(height: 6),
+              BidiText(
+                concept,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: colors.mutedForeground,
+                  height: 1.45,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             if (christianView.isNotEmpty) ...[
-              StatusPill(
-                label: strings.isAr
-                    ? 'المنظور الكتابي المسيحي'
-                    : 'Biblical / Christian Perspective',
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StatusPill(label: christianHeading),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               BidiMarkdown(
                 data: christianView,
                 fallbackRtl: strings.language.isRtl,
               ),
-              const SizedBox(height: 16),
+              if (christianQuote.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                GlassPanel(
+                  blurSigma: 0,
+                  backgroundColor: colors.surfaceLow,
+                  child: BidiText(
+                    christianRef.isNotEmpty
+                        ? '“$christianQuote” — $christianRef'
+                        : '“$christianQuote”',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontStyle: FontStyle.italic,
+                      height: 1.55,
+                    ),
+                  ),
+                ),
+              ],
+              if (christianPillars.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in christianPillars) StatusPill(label: p),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 18),
             ],
             if (islamicView.isNotEmpty) ...[
-              StatusPill(
-                label: strings.isAr
-                    ? 'المنظور في التراث الإسلامي'
-                    : 'Perspective in Islamic Tradition',
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StatusPill(label: islamicHeading),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               BidiMarkdown(
                 data: islamicView,
                 fallbackRtl: strings.language.isRtl,
               ),
-              const SizedBox(height: 16),
+              if (islamicQuote.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                GlassPanel(
+                  blurSigma: 0,
+                  backgroundColor: colors.surfaceLow,
+                  child: BidiText(
+                    islamicRef.isNotEmpty
+                        ? '“$islamicQuote” — $islamicRef'
+                        : '“$islamicQuote”',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontStyle: FontStyle.italic,
+                      height: 1.55,
+                    ),
+                  ),
+                ),
+              ],
+              if (islamicPillars.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in islamicPillars) StatusPill(label: p),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 18),
             ],
             if (analysis.isNotEmpty) ...[
-              StatusPill(
-                label: strings.isAr
-                    ? 'التحليل الأكاديمي المقارن'
-                    : 'Comparative Academic Analysis',
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: StatusPill(
+                  label: isAr
+                      ? 'التحليل الأكاديمي المقارن'
+                      : 'Comparative Academic Analysis',
+                ),
               ),
               const SizedBox(height: 8),
               BidiMarkdown(
@@ -613,7 +1179,7 @@ class _ComparativeTopicSheet extends ConsumerWidget {
               const SizedBox(height: 20),
             ],
             ElPrimaryButton(
-              label: strings.isAr
+              label: isAr
                   ? 'ناقش هذا الموضوع بعمق في المحادثة'
                   : 'Explore Deeper in Theological Chat',
               icon: Icons.chat_outlined,
@@ -622,7 +1188,7 @@ class _ComparativeTopicSheet extends ConsumerWidget {
                 Navigator.of(context).pop();
                 ref.read(activeTabProvider.notifier).selectTab(0);
                 ref.read(chatControllerProvider.notifier).sendPrompt(
-                      strings.isAr
+                      isAr
                           ? 'قدّم تحليلاً أكاديمياً مقارناً ومحايداً لموضوع: $title'
                           : 'Provide an objective, academic comparative theological analysis of: $title',
                     );

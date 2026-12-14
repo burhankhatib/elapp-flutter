@@ -13,7 +13,12 @@ import 'package:elapp_flutter/core/widgets/el_media_image.dart';
 import 'package:elapp_flutter/features/auth/auth_controller.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_models.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_service.dart';
+import 'package:elapp_flutter/features/bible/bible_controller.dart';
+import 'package:elapp_flutter/features/chat/biblical_characters_data.dart';
+import 'package:elapp_flutter/features/chat/chat_controller.dart';
+import 'package:elapp_flutter/features/chat/chat_models.dart';
 import 'package:elapp_flutter/features/explore/audio_dock_controller.dart';
+import 'package:elapp_flutter/features/study/study_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -458,6 +463,284 @@ void main() {
       expect(state.forceUpdate, isFalse);
       expect(state.latestVersion, '1.0.2');
       expect(state.releaseNotes(true), 'تحديث مشغل الترانيم');
+    });
+
+    test('synchronizes Bible version and Study modules reactively when user language switches to Arabic', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final requestedBibleVersions = <String>[];
+      final requestedStudyLangs = <String>[];
+      final requestedCompLangs = <String>[];
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/bible') {
+          final ver = req.url.queryParameters['version'] ?? 'ESV';
+          requestedBibleVersions.add(ver);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode([
+                {
+                  'verse': 1,
+                  'text': ver == 'SVD'
+                      ? 'في البدء كان الكلمة.'
+                      : 'In the beginning was the Word.',
+                },
+              ]),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/bible-study') {
+          final lang = req.url.queryParameters['lang'] ?? 'en';
+          requestedStudyLangs.add(lang);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'lessons': [
+                  {
+                    'id': 'lesson_1_$lang',
+                    'title': lang == 'ar' ? 'درس الكلمة' : 'The Word Lesson',
+                  },
+                ],
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/comparative/topics') {
+          final lang = req.url.queryParameters['lang'] ?? 'en';
+          requestedCompLangs.add(lang);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'topics': [
+                  {
+                    'id': 'comp_1_$lang',
+                    'title': lang == 'ar' ? 'مفهوم الكلمة' : 'Concept of Logos',
+                  },
+                ],
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_sync_test'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Initialize Bible & Study controllers in default English
+      expect(container.read(bibleControllerProvider).version, 'ESV');
+      container.read(studyControllerProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(requestedBibleVersions, contains('ESV'));
+      expect(requestedStudyLangs, contains('en'));
+      expect(requestedCompLangs, contains('en'));
+
+      // Simulate sign-in preference sync switching interface language to Arabic
+      await container
+          .read(appLanguageProvider.notifier)
+          .setLanguage(AppLanguage.ar);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(container.read(bibleControllerProvider).version, 'SVD');
+      expect(
+        container.read(bibleControllerProvider).verses.first.text,
+        'في البدء كان الكلمة.',
+      );
+      expect(
+        container.read(studyControllerProvider).lessons.first['title'],
+        'درس الكلمة',
+      );
+      expect(
+        container.read(studyControllerProvider).comparativeTopics.first['title'],
+        'مفهوم الكلمة',
+      );
+    });
+
+    test('parses multi-character dialogue turns and sends Character & Book Mode payloads to /api/chat', () async {
+      final blocks = parseCharacterDialogueBlocks(
+        '<p><strong>[paul]:</strong> النعمة بالإيمان في المسيح.</p>\n<p>[peter]: ونحن شهود لقيامته.</p>',
+      );
+      expect(blocks.length, 2);
+      expect(blocks[0].character?.id, 'paul');
+      expect(blocks[0].content, contains('النعمة بالإيمان'));
+      expect(blocks[1].character?.id, 'peter');
+      expect(blocks[1].content, contains('شهود لقيامته'));
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final chatPayloads = <Map<String, dynamic>>[];
+
+      final mockHttp = MockClient.streaming((req, bodyStream) async {
+        final bodyBytes = await bodyStream.toBytes();
+        if (req.url.path == '/api/chat') {
+          chatPayloads.add(
+            jsonDecode(utf8.decode(bodyBytes)) as Map<String, dynamic>,
+          );
+          const sse =
+              'data: {"type":"text-delta","delta":"<p>[paul]: السلام لكم.</p>"}\n\n'
+              'data: [DONE]\n\n';
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(sse)),
+            200,
+            headers: const {
+              'content-type': 'text/event-stream',
+              'x-conversation-id': 'conv_char_1',
+            },
+          );
+        }
+        return http.StreamedResponse(Stream.value(utf8.encode('[]')), 200);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_chat_modes'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1. Test Biblical Character Mode
+      final chatNotifier = container.read(chatControllerProvider.notifier);
+      chatNotifier.setCharacters(const ['paul', 'peter']);
+      chatNotifier.toggleFocusedCharacter('paul');
+      await chatNotifier.sendPrompt('اشرحا مفهوم النعمة');
+
+      expect(chatPayloads.length, 1);
+      expect(chatPayloads[0]['persona'], 'paul,peter');
+      expect(chatPayloads[0]['focusedPersona'], 'paul');
+      expect(chatPayloads[0]['mode'], 'general');
+
+      // 2. Test "Chat with a Book" RAG Mode
+      chatNotifier.startBookChat(
+        ActiveBookContext.fromBookMap(const {
+          'id': 'book_rag_42',
+          'title': 'Mere Christianity',
+          'author': 'C.S. Lewis',
+          'translations': {
+            'ar': {'title': 'المسيحية المجردة'},
+          },
+        }),
+      );
+      expect(container.read(chatControllerProvider).isBookMode, isTrue);
+      expect(
+        container
+            .read(chatControllerProvider)
+            .activeBook!
+            .localizedTitle(AppLanguage.ar),
+        'المسيحية المجردة',
+      );
+
+      await chatNotifier.sendPrompt('Summarize chapter 1');
+      expect(chatPayloads.length, 2);
+      expect(chatPayloads[1]['mode'], 'book');
+      expect(chatPayloads[1]['bookTitle'], 'Mere Christianity');
+      expect(chatPayloads[1]['bookId'], 'book_rag_42');
+      expect(chatPayloads[1]['persona'], 'theologian');
+    });
+
+    test('persists chosen theological doctrine (e.g. MBB) across app restarts and history loads', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/history' &&
+            req.url.queryParameters['id'] == 'conv_old') {
+          return http.Response(
+            jsonEncode({
+              'id': 'conv_old',
+              'title': 'Old Thread',
+              'tradition': 'generic_protestant',
+              'messages': [
+                {'id': 'm1', 'role': 'user', 'content': 'Hello'},
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      });
+
+      // Session 1: User selects MBB
+      final container1 = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_trad_test'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      await container1
+          .read(chatControllerProvider.notifier)
+          .setTradition(TheologicalTradition.mbb);
+      expect(
+        container1.read(chatControllerProvider).tradition,
+        TheologicalTradition.mbb,
+      );
+      container1.dispose();
+
+      // Session 2: Fresh app restart restores MBB immediately and keeps it when opening old threads
+      final container2 = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_trad_test'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container2.dispose);
+
+      expect(
+        container2.read(chatControllerProvider).tradition,
+        TheologicalTradition.mbb,
+      );
+
+      await container2
+          .read(chatControllerProvider.notifier)
+          .loadConversation('conv_old');
+      expect(
+        container2.read(chatControllerProvider).tradition,
+        TheologicalTradition.mbb,
+      );
     });
   });
 }

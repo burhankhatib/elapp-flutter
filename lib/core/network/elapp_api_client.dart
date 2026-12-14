@@ -82,6 +82,11 @@ class ElAppApiClient {
     required AppLanguage language,
     String? conversationId,
     String? tradition,
+    String persona = 'theologian',
+    String? focusedPersona,
+    String mode = 'general',
+    String? bookTitle,
+    String? bookId,
     required void Function(String textDelta) onDelta,
   }) async {
     final creds = await _credentialResolver();
@@ -98,6 +103,12 @@ class ElAppApiClient {
       'messages': uiMessages,
       'conversationId': conversationId,
       'language': language.code,
+      'persona': persona.isNotEmpty ? persona : 'theologian',
+      'mode': mode,
+      if (focusedPersona != null && focusedPersona.isNotEmpty)
+        'focusedPersona': focusedPersona,
+      if (bookTitle != null && bookTitle.isNotEmpty) 'bookTitle': bookTitle,
+      if (bookId != null && bookId.isNotEmpty) 'bookId': bookId,
       if (tradition != null && tradition.isNotEmpty) 'tradition': tradition,
       if (creds.bearerToken == null) 'guestId': creds.guestId,
     });
@@ -353,6 +364,59 @@ class ElAppApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> generatePersonalComparativeStudy({
+    required AppLanguage language,
+    String? conversationId,
+  }) async {
+    final creds = await _credentialResolver();
+    final isGuest = creds.bearerToken == null || creds.bearerToken!.isEmpty;
+    final res = await _http.post(
+      _uri('/api/comparative/generate-personal'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'lang': language.code,
+        'isGuest': isGuest,
+        if (isGuest) 'guestId': creds.guestId,
+        if (conversationId != null && conversationId.isNotEmpty)
+          'conversationId': conversationId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<List<Map<String, dynamic>>> searchRelatedVideos({
+    required String question,
+    required String answerQuery,
+    required AppLanguage language,
+    String? conversationId,
+    String? messageId,
+    int limit = 4,
+  }) async {
+    final res = await _http.post(
+      _uri('/api/youtube/search'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'question': question,
+        'query': answerQuery,
+        'uiLanguage': language.code,
+        'limit': limit,
+        'trigger': 'related_panel',
+        if (conversationId != null && conversationId.isNotEmpty)
+          'conversationId': conversationId,
+        if (messageId != null && messageId.isNotEmpty) 'messageId': messageId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['results'] is List) {
+      return (data['results'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
   // ---------------------------------------------------------------------------
   // 4. Library Sources, Articles, Worship Music & Edge-TTS Audio
   // ---------------------------------------------------------------------------
@@ -381,11 +445,13 @@ class ElAppApiClient {
   Future<Map<String, dynamic>> readLibrarySource({
     required String sourceId,
     int page = 1,
+    String? search,
   }) async {
     final res = await _http.get(
       _uri('/api/sources/read', {
         'id': sourceId,
         'page': '$page',
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
       }),
       headers: await _buildHeaders(),
     );
@@ -551,6 +617,25 @@ class ElAppApiClient {
       body: jsonEncode(payload),
     );
     _decodeResponse(res);
+  }
+
+  Future<Map<String, dynamic>> fetchProfile() async {
+    final res = await _http.get(
+      _uri('/api/profile'),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<Map<String, dynamic>> saveProfile(Map<String, dynamic> payload) async {
+    final res = await _http.post(
+      _uri('/api/profile'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode(payload),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
   }
 
   Future<List<Map<String, dynamic>>> fetchPersonalFiles() async {

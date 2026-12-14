@@ -11,6 +11,7 @@ import '../../core/widgets/el_media_image.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../auth/auth_controller.dart';
 import '../chat/chat_controller.dart';
+import '../chat/chat_models.dart';
 import 'audio_dock_controller.dart';
 import 'worship_player_sheet.dart';
 
@@ -195,12 +196,62 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     return (title: fallbackTitle, description: fallbackDesc);
   }
 
+  static String _localizeBookCategory(String raw, bool isAr) {
+    final trimmed = raw.trim();
+    if (!isAr || trimmed.isEmpty) return trimmed;
+    return switch (trimmed.toLowerCase()) {
+      'apologetics' => 'دفاعيات',
+      'theology' => 'لاهوت',
+      'systematic theology' => 'لاهوت نظامي',
+      'biblical studies' => 'دراسات كتابية',
+      'church history' || 'history' => 'تاريخ الكنيسة',
+      'comparative' || 'comparative religion' || 'comparative theology' =>
+        'لاهوت مقارن',
+      'commentary' => 'تفسير الكتاب المقدس',
+      'devotional' || 'christian living' => 'حياة روحية',
+      'philosophy' => 'فلسفة ولاهوت',
+      _ => trimmed,
+    };
+  }
+
+  void _startChatWithBook(Map<String, dynamic> book) {
+    ref
+        .read(chatControllerProvider.notifier)
+        .startBookChat(ActiveBookContext.fromBookMap(book));
+    ref.read(activeTabProvider.notifier).selectTab(0);
+  }
+
+  void _openBookDetails(Map<String, dynamic> book) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _BookDetailsSheet(
+        book: book,
+        onChatWithBook: () {
+          Navigator.of(context).pop();
+          _startChatWithBook(book);
+        },
+        onReadPages: () {
+          Navigator.of(context).pop();
+          _openBookReader(book);
+        },
+      ),
+    );
+  }
+
   void _openBookReader(Map<String, dynamic> book) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _BookReaderSheet(book: book),
+      builder: (_) => _BookReaderSheet(
+        book: book,
+        onChatWithBook: () {
+          Navigator.of(context).pop();
+          _startChatWithBook(book);
+        },
+      ),
     );
   }
 
@@ -373,7 +424,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     final book = filtered[index];
                     final loc = _localizedBookInfo(book, lang);
                     final author = (book['author'] as String?) ?? '';
-                    final category = (book['category'] as String?) ?? '';
+                    final rawCategory = (book['category'] as String?) ?? '';
+                    final category =
+                        _localizeBookCategory(rawCategory, strings.isAr);
                     final coverUrl = (book['cover_url'] as String?) ??
                         (book['cover_image'] as String?) ??
                         (book['coverUrl'] as String?) ??
@@ -385,21 +438,65 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     return Card(
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () => _openBookReader(book),
+                        onTap: () => _openBookDetails(book),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(
-                              child: ElBookCoverArtwork(
-                                title: loc.title,
-                                author: author,
-                                category: category,
-                                coverUrl: coverUrl,
-                                pageOrChunkCount: chunkCount,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  ElBookCoverArtwork(
+                                    title: loc.title,
+                                    author: author,
+                                    category: category,
+                                    coverUrl: coverUrl,
+                                    pageOrChunkCount: chunkCount,
+                                  ),
+                                  PositionedDirectional(
+                                    top: 8,
+                                    end: 8,
+                                    child: Material(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.68),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: InkWell(
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        onTap: () => _startChatWithBook(book),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4.5,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.forum_rounded,
+                                                size: 12,
+                                                color: colors.primaryCyan,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                strings.isAr ? 'حاور' : 'Chat',
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+                              padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -409,9 +506,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     fallbackRtl: strings.isAr,
                                     style: const TextStyle(
-                                      fontSize: 13.5,
+                                      fontSize: 13.2,
                                       fontWeight: FontWeight.w800,
-                                      height: 1.28,
+                                      height: 1.25,
                                     ),
                                   ),
                                   if (author.isNotEmpty) ...[
@@ -421,7 +518,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 11.5,
+                                        fontSize: 11.2,
                                         color: colors.mutedForeground,
                                       ),
                                     ),
@@ -1028,49 +1125,213 @@ class _MiniStemBadge extends StatelessWidget {
   }
 }
 
-class _BookReaderSheet extends ConsumerStatefulWidget {
-  const _BookReaderSheet({required this.book});
+class _BookDetailsSheet extends ConsumerWidget {
+  const _BookDetailsSheet({
+    required this.book,
+    required this.onChatWithBook,
+    required this.onReadPages,
+  });
 
   final Map<String, dynamic> book;
+  final VoidCallback onChatWithBook;
+  final VoidCallback onReadPages;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.elColors;
+    final strings = ref.watch(appStringsProvider);
+    final isAr = strings.isAr;
+    final loc = _ExploreScreenState._localizedBookInfo(book, strings.language);
+    final author = (book['author'] as String?) ?? '';
+    final rawCategory = (book['category'] as String?) ?? '';
+    final category =
+        _ExploreScreenState._localizeBookCategory(rawCategory, isAr);
+    final coverUrl = (book['cover_url'] as String?) ??
+        (book['cover_image'] as String?) ??
+        (book['coverUrl'] as String?) ??
+        '';
+    final chunkCount = book['chunk_count'] is int ? book['chunk_count'] as int : 0;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 96,
+                  height: 138,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: ElBookCoverArtwork(
+                      title: loc.title,
+                      author: author,
+                      category: category,
+                      coverUrl: coverUrl,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (category.isNotEmpty) ...[
+                        StatusPill(label: category),
+                        const SizedBox(height: 8),
+                      ],
+                      BidiText(
+                        loc.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: colors.foreground,
+                          height: 1.28,
+                        ),
+                      ),
+                      if (author.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        BidiText(
+                          author,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                      if (chunkCount > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          isAr
+                              ? '$chunkCount مقطع مفهرس للبحث الذكي'
+                              : '$chunkCount indexed RAG segments',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.primaryCyan,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (loc.description.trim().isNotEmpty) ...[
+              const SizedBox(height: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 160),
+                child: SingleChildScrollView(
+                  child: BidiText(
+                    loc.description,
+                    style: TextStyle(
+                      fontSize: 13.8,
+                      height: 1.55,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 20),
+            ElPrimaryButton(
+              useGradient: true,
+              icon: Icons.forum_rounded,
+              label: strings.chatWithBook,
+              onPressed: onChatWithBook,
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+              ),
+              onPressed: onReadPages,
+              icon: const Icon(Icons.auto_stories_outlined, size: 18),
+              label: Text(strings.readBookPages),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BookReaderSheet extends ConsumerStatefulWidget {
+  const _BookReaderSheet({
+    required this.book,
+    required this.onChatWithBook,
+  });
+
+  final Map<String, dynamic> book;
+  final VoidCallback onChatWithBook;
 
   @override
   ConsumerState<_BookReaderSheet> createState() => _BookReaderSheetState();
 }
 
 class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
-  int _page = 1;
-  String _content = '';
+  List<Map<String, dynamic>> _chunks = const [];
+  int _pageIndex = 0;
+  String _fallbackContent = '';
+  String _searchQuery = '';
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadPage(1);
+    _loadChunks();
   }
 
-  Future<void> _loadPage(int page) async {
+  Future<void> _loadChunks({String? search}) async {
     setState(() => _loading = true);
     try {
-      final id = (widget.book['id'] as String?) ?? '';
+      final id = '${widget.book['id'] ?? ''}';
       final data = await ref.read(elAppApiClientProvider).readLibrarySource(
             sourceId: id,
-            page: page,
+            search: search,
           );
+      final rawChunks = data['chunks'];
+      if (rawChunks is List && rawChunks.isNotEmpty) {
+        final parsed = rawChunks
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (mounted) {
+          setState(() {
+            _chunks = parsed;
+            _pageIndex = 0;
+            _loading = false;
+          });
+        }
+        return;
+      }
+
       final text = (data['content'] as String?) ??
           (data['text'] as String?) ??
           (widget.book['description'] as String?) ??
           '';
       if (mounted) {
         setState(() {
-          _page = page;
-          _content = text;
+          _chunks = const [];
+          _fallbackContent = text;
           _loading = false;
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
-          _content = (widget.book['description'] as String?) ?? '';
+          _chunks = const [];
+          _fallbackContent = (widget.book['description'] as String?) ?? '';
           _loading = false;
         });
       }
@@ -1087,6 +1348,12 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
     final author = (widget.book['author'] as String?) ?? '';
     final coverUrl = (widget.book['cover_url'] as String?) ?? '';
 
+    final currentText = _chunks.isNotEmpty
+        ? ((_chunks[_pageIndex.clamp(0, _chunks.length - 1)]['content']
+                as String?) ??
+            '')
+        : _fallbackContent;
+
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.88,
       child: Padding(
@@ -1097,8 +1364,8 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
             Row(
               children: [
                 SizedBox(
-                  width: 48,
-                  height: 66,
+                  width: 46,
+                  height: 64,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: ElBookCoverArtwork(
@@ -1108,7 +1375,7 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1118,7 +1385,7 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 17.5,
+                          fontSize: 16.5,
                           fontWeight: FontWeight.w800,
                           color: colors.foreground,
                         ),
@@ -1130,7 +1397,7 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 12,
                             color: colors.mutedForeground,
                           ),
                         ),
@@ -1138,25 +1405,43 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: isAr ? 'اسأل عن الكتاب' : 'Ask AI about book',
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: widget.onChatWithBook,
                   icon: Icon(
-                    Icons.auto_awesome_rounded,
+                    Icons.forum_rounded,
+                    size: 16,
                     color: colors.primaryCyan,
                   ),
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    ref.read(activeTabProvider.notifier).selectTab(0);
-                    ref.read(chatControllerProvider.notifier).sendPrompt(
-                          isAr
-                              ? 'لخّص الأطروحة الرئيسية والأفكار المحورية في كتاب "${loc.title}" بشكل أكاديمي.'
-                              : 'Summarize the core thesis and key arguments of "${loc.title}" objectively.',
-                        );
-                  },
+                  label: Text(
+                    isAr ? 'حاور الكتاب' : 'Chat',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            TextField(
+              textInputAction: TextInputAction.search,
+              onSubmitted: (v) {
+                _searchQuery = v.trim();
+                _loadChunks(search: _searchQuery);
+              },
+              decoration: InputDecoration(
+                hintText: isAr
+                    ? 'ابحث داخل نص الكتاب...'
+                    : 'Search inside book pages...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Divider(color: colors.border, height: 1),
             const SizedBox(height: 12),
             Expanded(
@@ -1164,31 +1449,39 @@ class _BookReaderSheetState extends ConsumerState<_BookReaderSheet> {
                   ? const Center(child: CircularProgressIndicator())
                   : SingleChildScrollView(
                       child: BidiMarkdown(
-                        data: _content,
+                        data: currentText,
                         fallbackRtl: isAr,
                       ),
                     ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                TextButton.icon(
-                  onPressed: _page > 1 ? () => _loadPage(_page - 1) : null,
-                  icon: const Icon(Icons.chevron_left_rounded),
-                  label: Text(isAr ? 'السابق' : 'Prev'),
-                ),
-                Text(
-                  isAr ? 'صفحة $_page' : 'Page $_page',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                TextButton.icon(
-                  onPressed: () => _loadPage(_page + 1),
-                  icon: const Icon(Icons.chevron_right_rounded),
-                  label: Text(isAr ? 'التالي' : 'Next'),
-                ),
-              ],
-            ),
+            if (_chunks.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: _pageIndex > 0
+                        ? () => setState(() => _pageIndex -= 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    label: Text(isAr ? 'السابق' : 'Prev'),
+                  ),
+                  Text(
+                    isAr
+                        ? 'مقطع ${_pageIndex + 1} من ${_chunks.length}'
+                        : 'Page ${_pageIndex + 1} of ${_chunks.length}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  TextButton.icon(
+                    onPressed: _pageIndex < _chunks.length - 1
+                        ? () => setState(() => _pageIndex += 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    label: Text(isAr ? 'التالي' : 'Next'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -1206,8 +1499,10 @@ class _ArticleReaderSheet extends ConsumerWidget {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
     final title = (article['title'] as String?) ?? 'Article';
-    final rawBody = (article['content'] as String?) ??
+    final rawBody = (article['body_html'] as String?) ??
+        (article['content'] as String?) ??
         (article['body'] as String?) ??
+        (article['summary'] as String?) ??
         (article['excerpt'] as String?) ??
         '';
     final coverUrl = (article['cover_image'] as String?) ??

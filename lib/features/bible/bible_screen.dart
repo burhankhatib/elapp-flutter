@@ -55,6 +55,15 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
     );
   }
 
+  void _openBookmarksSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const _SavedBookmarksSheet(),
+    );
+  }
+
   void _openVerseActions(BibleVerseItem verse) {
     final state = ref.read(bibleControllerProvider);
     final strings = ref.read(appStringsProvider);
@@ -68,6 +77,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => _VerseActionSheet(
+        verse: verse,
         displayReference: reference,
         canonicalReference: canonicalRef,
         version: state.version,
@@ -81,6 +91,11 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
     final bibleState = ref.watch(bibleControllerProvider);
+    final fontScale = ref.watch(readingFontScaleProvider);
+    final versionItems = bibleVersionsForLanguage(
+      strings.language,
+      ensureIncludedCode: bibleState.version,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -102,20 +117,34 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: strings.bookmarksTitle,
+            icon: Icon(
+              bibleState.bookmarks.isNotEmpty
+                  ? Icons.bookmarks_rounded
+                  : Icons.bookmarks_outlined,
+              size: 20,
+              color: bibleState.bookmarks.isNotEmpty
+                  ? colors.primaryCyan
+                  : colors.mutedForeground,
+            ),
+            onPressed: _openBookmarksSheet,
+          ),
           PopupMenuButton<String>(
             tooltip: strings.preferredBibleLabel,
             initialValue: bibleState.version,
             onSelected: (v) =>
                 ref.read(bibleControllerProvider.notifier).selectVersion(v),
             itemBuilder: (_) => [
-              for (final v in kBibleVersions)
+              for (final v in versionItems)
                 PopupMenuItem<String>(
                   value: v.code,
                   child: Text(v.label),
                 ),
             ],
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsetsDirectional.only(end: 12, start: 4),
               child: StatusPill(
                 label: bibleState.version,
                 icon: Icons.translate_rounded,
@@ -224,12 +253,22 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                               itemBuilder: (context, index) {
                                 final item = bibleState.verses[index];
                                 final isVerseRtl =
-                                    bibleState.version == 'SVD' ||
+                                    isRtlBibleVersion(bibleState.version) ||
                                         BidiUtils.isParagraphRtl(item.text);
+                                final isBookmarked =
+                                    bibleState.isBookmarked(item.verse);
                                 return InkWell(
                                   borderRadius: BorderRadius.circular(12),
                                   onTap: () => _openVerseActions(item),
-                                  child: Padding(
+                                  child: Container(
+                                    decoration: isBookmarked
+                                        ? BoxDecoration(
+                                            color: colors.primaryCyan
+                                                .withValues(alpha: 0.08),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          )
+                                        : null,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
                                       vertical: 6,
@@ -242,9 +281,11 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                                         text: TextSpan(
                                           children: [
                                             TextSpan(
-                                              text: '${item.verse}  ',
+                                              text: isBookmarked
+                                                  ? '★ ${item.verse}  '
+                                                  : '${item.verse}  ',
                                               style: TextStyle(
-                                                fontSize: 12.5,
+                                                fontSize: 12.5 * fontScale,
                                                 fontWeight: FontWeight.w800,
                                                 color: colors.primaryCyan,
                                               ),
@@ -252,7 +293,9 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                                             TextSpan(
                                               text: item.text,
                                               style: TextStyle(
-                                                fontSize: isVerseRtl ? 18 : 16,
+                                                fontSize:
+                                                    (isVerseRtl ? 18 : 16) *
+                                                        fontScale,
                                                 height: isVerseRtl ? 1.82 : 1.62,
                                                 color: colors.foreground,
                                               ),
@@ -571,14 +614,92 @@ class _BookAndChapterPickerSheetState
   }
 }
 
+class _SavedBookmarksSheet extends ConsumerWidget {
+  const _SavedBookmarksSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.elColors;
+    final strings = ref.watch(appStringsProvider);
+    final bookmarks = ref.watch(bibleControllerProvider).bookmarks;
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.72,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              strings.bookmarksTitle,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+                color: colors.foreground,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: bookmarks.isEmpty
+                  ? Center(
+                      child: Text(
+                        strings.isAr
+                            ? 'اضغط على أي آية أثناء القراءة لحفظها في علاماتك المرجعية.'
+                            : 'Tap any verse while reading to save it to your bookmarks.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: colors.mutedForeground),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: bookmarks.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final bm = bookmarks[index];
+                        final bookMeta = findBibleBookByKey(bm.bookKey);
+                        final displayBook =
+                            bookMeta?.displayName(strings.isAr) ?? bm.bookKey;
+                        return Card(
+                          child: ListTile(
+                            title: Text(
+                              '$displayBook ${bm.chapter}:${bm.verse} (${bm.version})',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            subtitle: BidiText(
+                              bm.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              if (bookMeta != null) {
+                                ref
+                                    .read(bibleControllerProvider.notifier)
+                                    .selectBookAndChapter(bookMeta, bm.chapter);
+                              }
+                            },
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _VerseActionSheet extends ConsumerStatefulWidget {
   const _VerseActionSheet({
+    required this.verse,
     required this.displayReference,
     required this.canonicalReference,
     required this.version,
     required this.verseText,
   });
 
+  final BibleVerseItem verse;
   final String displayReference;
   final String canonicalReference;
   final String version;
@@ -745,21 +866,49 @@ class _VerseActionSheetState extends ConsumerState<_VerseActionSheet> {
               ),
             ],
           ),
-          TextButton.icon(
-            onPressed: () {
-              Clipboard.setData(
-                ClipboardData(
-                  text:
-                      '${widget.displayReference} (${widget.version}): ${widget.verseText}',
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: () {
+                  ref
+                      .read(bibleControllerProvider.notifier)
+                      .toggleBookmark(widget.verse);
+                },
+                icon: Icon(
+                  ref
+                          .watch(bibleControllerProvider)
+                          .isBookmarked(widget.verse.verse)
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  size: 17,
+                  color: colors.primaryCyan,
                 ),
-              );
-              Navigator.of(context).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(strings.copied)),
-              );
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: Text(strings.copyText),
+                label: Text(
+                  ref
+                          .watch(bibleControllerProvider)
+                          .isBookmarked(widget.verse.verse)
+                      ? (strings.isAr ? 'محفوظة' : 'Bookmarked')
+                      : (strings.isAr ? 'حفظ الآية' : 'Bookmark'),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(
+                    ClipboardData(
+                      text:
+                          '${widget.displayReference} (${widget.version}): ${widget.verseText}',
+                    ),
+                  );
+                  Navigator.of(context).pop();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(strings.copied)),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(strings.copyText),
+              ),
+            ],
           ),
         ],
       ),

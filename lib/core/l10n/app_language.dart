@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -131,6 +133,35 @@ class AppStrings {
   String get deleteAccountWarning => isAr
       ? 'سيؤدي هذا الإجراء إلى حذف حسابك ومحادثاتك وملفاتك نهائياً. اكتب DELETE للتأكيد.'
       : 'This permanently deletes your account, chats, study progress, and files. Type DELETE to confirm.';
+
+  // Characters & Book Mode
+  String get biblicalCharacters => isAr ? 'شخصيات كتابية وتاريخية' : 'Biblical & Historical Characters';
+  String get charactersShort => isAr ? 'الشخصيات' : 'Characters';
+  String get defaultTheologian => isAr ? 'الباحث اللاهوتي (الافتراضي)' : 'Theologian AI (Default)';
+  String get exitCharacterMode => isAr ? 'إنهاء الحوار' : 'Exit';
+  String get multiCharacterHint => isAr
+      ? 'يمكنك اختيار شخصية واحدة أو أكثر لحوار جماعي مشترك'
+      : 'Select one character or combine multiple for a group dialogue';
+  String get chatWithBook => isAr ? 'محادثة مع الكتاب' : 'Chat with Book';
+  String get readBookPages => isAr ? 'قراءة صفحات الكتاب' : 'Read Book Pages';
+  String get activeBookMode => isAr ? 'نمط محادثة الكتاب' : 'Book Chat Mode';
+  String get changeBook => isAr ? 'تغيير الكتاب' : 'Change Book';
+  String get askBookPlaceholder => isAr
+      ? 'اسأل أي سؤال حول محتوى هذا الكتاب...'
+      : 'Ask anything grounded in this book...';
+
+  // Related Videos, Personal Instructions, Bookmarks & Study Extras
+  String get relatedVideos => isAr ? 'فيديوهات ذات صلة' : 'Related Videos';
+  String get generateComparativeStudy =>
+      isAr ? 'توليد دراسة مقارنة ذكية' : 'Generate Comparative Study';
+  String get personalAiInstructionsTitle =>
+      isAr ? 'تخصيص الذكاء الاصطناعي والملف الشخصي' : 'Personal AI Memory & Profile';
+  String get personalAiInstructionsHint => isAr
+      ? 'اكتب خلفيتك أو أسلوب الشرح المفضل لديك (مثلاً: شرح أكاديمي مبسط مع الآيات الأصلية)...'
+      : 'Share your background or preferred explanation style (e.g. concise academic tone with Greek/Hebrew insights)...';
+  String get saveProfile => isAr ? 'حفظ التفضيلات' : 'Save Profile';
+  String get bookmarksTitle => isAr ? 'الآيات المحفوظة' : 'Saved Bookmarks';
+  String get textSizeLabel => isAr ? 'حجم الخط' : 'Reading Text Size';
 }
 
 final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
@@ -143,14 +174,20 @@ class AppLanguageNotifier extends Notifier<AppLanguage> {
   @override
   AppLanguage build() {
     final prefs = ref.watch(sharedPreferencesProvider);
-    return AppLanguage.fromCode(prefs.getString(_storageKey));
+    final saved = prefs.getString(_storageKey);
+    if (saved != null && saved.trim().isNotEmpty) {
+      return AppLanguage.fromCode(saved);
+    }
+    final deviceCode = ui.PlatformDispatcher.instance.locale.languageCode;
+    return AppLanguage.fromCode(deviceCode);
   }
 
   Future<void> setLanguage(AppLanguage lang) async {
-    if (state == lang) return;
-    state = lang;
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.setString(_storageKey, lang.code);
+    if (state != lang) {
+      state = lang;
+    }
   }
 }
 
@@ -161,6 +198,28 @@ final appStringsProvider = Provider<AppStrings>((ref) {
   final lang = ref.watch(appLanguageProvider);
   return AppStrings(lang);
 });
+
+class ReadingFontScaleNotifier extends Notifier<double> {
+  static const _storageKey = 'elapp_reading_font_scale';
+
+  @override
+  double build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    return (prefs.getDouble(_storageKey) ?? 1.0).clamp(0.85, 1.40);
+  }
+
+  Future<void> setScale(double next) async {
+    final clamped = next.clamp(0.85, 1.40);
+    state = clamped;
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setDouble(_storageKey, clamped);
+  }
+}
+
+final readingFontScaleProvider =
+    NotifierProvider<ReadingFontScaleNotifier, double>(
+  ReadingFontScaleNotifier.new,
+);
 
 class AppThemeModeNotifier extends Notifier<ThemeMode> {
   static const _storageKey = 'elapp_theme_mode';

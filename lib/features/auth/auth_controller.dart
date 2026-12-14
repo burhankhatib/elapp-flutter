@@ -1,10 +1,27 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n/app_language.dart';
 import '../../core/network/elapp_api_client.dart';
 import '../../core/storage/offline_cache_service.dart';
 import 'clerk_auth_models.dart';
 import 'clerk_auth_service.dart';
+
+/// Holds the latest `/api/preferences` payload fetched on sign-in or session restore
+/// so Bible, Chat, and Study controllers synchronize reactively without circular imports.
+class SyncedPreferencesNotifier extends Notifier<Map<String, dynamic>?> {
+  @override
+  Map<String, dynamic>? build() => null;
+
+  void setPreferences(Map<String, dynamic>? prefs) {
+    state = prefs == null ? null : Map<String, dynamic>.unmodifiable(prefs);
+  }
+}
+
+final syncedPreferencesProvider =
+    NotifierProvider<SyncedPreferencesNotifier, Map<String, dynamic>?>(
+  SyncedPreferencesNotifier.new,
+);
 
 final secureKeyStoreProvider = Provider<SecureKeyStore>((ref) {
   return const FlutterSecureKeyStore();
@@ -28,17 +45,26 @@ class AuthController extends Notifier<AuthSessionState> {
   ClerkAuthService get _service => ref.read(clerkAuthServiceProvider);
 
   Future<void> _bootstrap() async {
-    final guestId = await _service.getOrCreateGuestId();
-    final restored = await _service.restoreSession();
-    state = AuthSessionState(
-      isInitialized: true,
-      guestId: guestId,
-      user: restored.user,
-      activeSessionId: restored.sessionId,
-    );
+    try {
+      final guestId = await _service.getOrCreateGuestId();
+      final restored = await _service.restoreSession();
+      if (!ref.mounted) return;
+      state = AuthSessionState(
+        isInitialized: true,
+        guestId: guestId,
+        user: restored.user,
+        activeSessionId: restored.sessionId,
+      );
 
-    if (restored.user != null && restored.sessionId != null) {
-      await _syncRemotePreferences();
+      if (restored.user != null && restored.sessionId != null) {
+        await _syncRemotePreferences();
+      }
+    } catch (_) {
+      if (!ref.mounted) return;
+      state = const AuthSessionState(
+        isInitialized: true,
+        guestId: 'guest_fallback',
+      );
     }
   }
 
@@ -189,6 +215,7 @@ class AuthController extends Notifier<AuthSessionState> {
     state = state.copyWith(isBusy: true, clearError: true);
     await _service.signOut();
     await ref.read(offlineCacheServiceProvider).clearPersonalCaches();
+    ref.read(syncedPreferencesProvider.notifier).setPreferences(null);
     state = state.copyWith(
       isBusy: false,
       clearUser: true,
@@ -203,6 +230,7 @@ class AuthController extends Notifier<AuthSessionState> {
       await ref.read(elAppApiClientProvider).deleteAccountPermanently();
       await _service.signOut();
       await ref.read(offlineCacheServiceProvider).clearPersonalCaches();
+      ref.read(syncedPreferencesProvider.notifier).setPreferences(null);
       state = state.copyWith(
         isBusy: false,
         clearUser: true,
@@ -251,6 +279,19 @@ class AuthController extends Notifier<AuthSessionState> {
             .read(appLanguageProvider.notifier)
             .setLanguage(AppLanguage.fromCode(remoteLang));
       }
+      final remoteTheme = prefs['theme_mode'] as String?;
+      if (remoteTheme != null && remoteTheme.isNotEmpty) {
+        final mode = switch (remoteTheme) {
+          'light' => ThemeMode.light,
+          'dark' => ThemeMode.dark,
+          'system' => ThemeMode.system,
+          _ => null,
+        };
+        if (mode != null) {
+          await ref.read(appThemeModeProvider.notifier).setThemeMode(mode);
+        }
+      }
+      ref.read(syncedPreferencesProvider.notifier).setPreferences(prefs);
     } catch (_) {}
   }
 

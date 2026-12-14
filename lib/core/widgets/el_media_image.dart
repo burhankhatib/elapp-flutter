@@ -107,19 +107,7 @@ class ElMediaImage extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
-        placeholder: (_, __) => ColoredBox(
-          color: colors.surfaceLow,
-          child: Center(
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: colors.primaryCyan.withValues(alpha: 0.6),
-              ),
-            ),
-          ),
-        ),
+        placeholder: (_, __) => buildFallback(),
         errorWidget: (_, __, ___) => buildFallback(),
       );
     }

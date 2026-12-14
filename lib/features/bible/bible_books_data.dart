@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/l10n/app_language.dart';
+
 @immutable
 class BibleBookMeta {
   const BibleBookMeta({
@@ -89,10 +91,126 @@ const List<BibleBookMeta> kBibleBooks = [
   BibleBookMeta(key: 'Revelation', nameEn: 'Revelation', nameAr: 'الرؤيا', chapters: 22, isNewTestament: true),
 ];
 
+@immutable
+class BibleVersionMeta {
+  const BibleVersionMeta({
+    required this.code,
+    required this.label,
+    required this.langCode,
+    this.isRtl = false,
+  });
+
+  final String code;
+  final String label;
+  final String langCode;
+  final bool isRtl;
+}
+
+/// Supported Bible versions matching `BIBLE_TRANSLATIONS_BY_LANG` on `elapp.ai`.
+const List<BibleVersionMeta> kAllBibleVersions = [
+  // Arabic
+  BibleVersionMeta(code: 'SVD', label: 'الفانديك (SVD)', langCode: 'ar', isRtl: true),
+  BibleVersionMeta(code: 'NAV', label: 'كتاب الحياة (NAV)', langCode: 'ar', isRtl: true),
+  // English
+  BibleVersionMeta(code: 'ESV', label: 'English Standard Version (ESV)', langCode: 'en'),
+  BibleVersionMeta(code: 'KJV', label: 'King James Version (KJV)', langCode: 'en'),
+  BibleVersionMeta(code: 'NIV2011', label: 'New International Version (NIV)', langCode: 'en'),
+  BibleVersionMeta(code: 'NASB', label: 'New American Standard Bible (NASB)', langCode: 'en'),
+  BibleVersionMeta(code: 'NKJV', label: 'New King James Version (NKJV)', langCode: 'en'),
+  BibleVersionMeta(code: 'NLT', label: 'New Living Translation (NLT)', langCode: 'en'),
+  // Other supported interface languages
+  BibleVersionMeta(code: 'RV1960', label: 'Reina-Valera 1960 (RV1960)', langCode: 'es'),
+  BibleVersionMeta(code: 'NVI', label: 'Nueva Versión Internacional (NVI)', langCode: 'es'),
+  BibleVersionMeta(code: 'FRLSG', label: 'Louis Segond 1910 (LSG)', langCode: 'fr'),
+  BibleVersionMeta(code: 'BDS', label: 'La Bible du Semeur (BDS)', langCode: 'fr'),
+  BibleVersionMeta(code: 'LUT', label: 'Luther Bibel 1912 (LUT)', langCode: 'de'),
+  BibleVersionMeta(code: 'TCL02', label: 'Türkçe İncil (TCL02)', langCode: 'tr'),
+  BibleVersionMeta(code: 'POV', label: 'ترجمه قديم فارسی (POV)', langCode: 'fa', isRtl: true),
+  BibleVersionMeta(code: 'FACB', label: 'ترجمه تفسیری (FACB)', langCode: 'fa', isRtl: true),
+  BibleVersionMeta(code: 'SYNOD', label: 'Синодальный перевод (SYNOD)', langCode: 'ru'),
+  BibleVersionMeta(code: 'CUNPS', label: '简体中文和合本 (CUNPS)', langCode: 'zh'),
+  BibleVersionMeta(code: 'HIOV', label: 'हिन्दी बाइबल (HIOV)', langCode: 'hi'),
+];
+
+/// Backwards-compatible tuple view of primary versions.
 const List<({String code, String label})> kBibleVersions = [
+  (code: 'SVD', label: 'الفانديك (SVD)'),
+  (code: 'NAV', label: 'كتاب الحياة (NAV)'),
   (code: 'ESV', label: 'ESV (English Standard)'),
-  (code: 'SVD', label: 'SVD (فان دايك العربية)'),
   (code: 'KJV', label: 'KJV (King James)'),
-  (code: 'NIV', label: 'NIV (New International)'),
+  (code: 'NIV2011', label: 'NIV (New International)'),
+  (code: 'NASB', label: 'NASB (New American Standard)'),
+  (code: 'NKJV', label: 'NKJV (New King James)'),
   (code: 'NLT', label: 'NLT (New Living)'),
 ];
+
+String defaultBibleVersionForLanguage(AppLanguage lang) {
+  for (final v in kAllBibleVersions) {
+    if (v.langCode == lang.code) return v.code;
+  }
+  return 'ESV';
+}
+
+bool isBibleVersionForLanguage(String versionCode, AppLanguage lang) {
+  final upper = versionCode.trim().toUpperCase();
+  final normalized = upper == 'NIV' ? 'NIV2011' : upper;
+  return kAllBibleVersions.any(
+    (v) => v.code.toUpperCase() == normalized && v.langCode == lang.code,
+  );
+}
+
+bool isRtlBibleVersion(String versionCode) {
+  final upper = versionCode.trim().toUpperCase();
+  return kAllBibleVersions.any(
+    (v) => v.code.toUpperCase() == upper && v.isRtl,
+  );
+}
+
+/// Returns versions prioritizing the active interface language first, followed by secondary reference translations.
+List<BibleVersionMeta> bibleVersionsForLanguage(
+  AppLanguage lang, {
+  String? ensureIncludedCode,
+}) {
+  final primary =
+      kAllBibleVersions.where((v) => v.langCode == lang.code).toList();
+  final secondary = kAllBibleVersions
+      .where(
+        (v) =>
+            v.langCode != lang.code &&
+            (v.langCode == 'en' || v.langCode == 'ar'),
+      )
+      .toList();
+  final combined = <BibleVersionMeta>[...primary, ...secondary];
+  if (ensureIncludedCode != null &&
+      ensureIncludedCode.isNotEmpty &&
+      !combined.any((v) => v.code == ensureIncludedCode)) {
+    final match =
+        kAllBibleVersions.where((v) => v.code == ensureIncludedCode).toList();
+    if (match.isNotEmpty) {
+      combined.insert(0, match.first);
+    } else {
+      combined.insert(
+        0,
+        BibleVersionMeta(
+          code: ensureIncludedCode,
+          label: ensureIncludedCode,
+          langCode: lang.code,
+        ),
+      );
+    }
+  }
+  return combined;
+}
+
+BibleBookMeta? findBibleBookByKey(String? rawKey) {
+  if (rawKey == null || rawKey.trim().isEmpty) return null;
+  final clean = rawKey.trim().toLowerCase();
+  for (final b in kBibleBooks) {
+    if (b.key.toLowerCase() == clean ||
+        b.nameEn.toLowerCase() == clean ||
+        b.nameAr == rawKey.trim()) {
+      return b;
+    }
+  }
+  return null;
+}
