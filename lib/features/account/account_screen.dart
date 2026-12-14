@@ -225,6 +225,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final auth = ref.watch(authControllerProvider);
     final tradition = ref.watch(chatControllerProvider).tradition;
     final bibleVersion = ref.watch(bibleControllerProvider).version;
+    final ttsVoice = ref.watch(ttsVoiceProvider);
     final fontScale = ref.watch(readingFontScaleProvider);
     final updateState = ref.watch(appUpdateControllerProvider);
     final availableBibleVersions = bibleVersionsForLanguage(
@@ -465,6 +466,27 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                     onChanged: (v) {
                       if (v != null) {
                         ref.read(bibleControllerProvider.notifier).selectVersion(v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<TtsVoiceProfile>(
+                    key: ValueKey('voice_${ttsVoice.id}_${strings.isAr}'),
+                    initialValue: ttsVoice,
+                    decoration: InputDecoration(
+                      labelText: strings.ttsVoiceLabel,
+                      prefixIcon: const Icon(Icons.record_voice_over_outlined),
+                    ),
+                    items: [
+                      for (final voice in TtsVoiceProfile.values)
+                        DropdownMenuItem(
+                          value: voice,
+                          child: Text(voice.label(strings.isAr)),
+                        ),
+                    ],
+                    onChanged: (voice) {
+                      if (voice != null) {
+                        ref.read(ttsVoiceProvider.notifier).setVoice(voice);
                       }
                     },
                   ),

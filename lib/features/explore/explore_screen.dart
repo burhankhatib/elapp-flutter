@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,7 +14,69 @@ import '../auth/auth_controller.dart';
 import '../chat/chat_controller.dart';
 import '../chat/chat_models.dart';
 import 'audio_dock_controller.dart';
+import 'worship_library_controller.dart';
 import 'worship_player_sheet.dart';
+
+enum _BookSortOrder {
+  featured,
+  titleAsc,
+  mostSegments;
+
+  String label(bool isAr) => switch (this) {
+        _BookSortOrder.featured => isAr ? 'المقترحة' : 'Featured',
+        _BookSortOrder.titleAsc => isAr ? 'الأبجدي (أ - ي)' : 'Title (A → Z)',
+        _BookSortOrder.mostSegments =>
+          isAr ? 'الأغزر محتوى' : 'Most Indexed Pages',
+      };
+}
+
+enum _AlbumSortOrder {
+  featured,
+  newest,
+  mostTracks,
+  titleAsc,
+  titleDesc,
+  artistAsc;
+
+  String label(bool isAr) => switch (this) {
+        _AlbumSortOrder.featured => isAr ? 'المقترحة' : 'Featured',
+        _AlbumSortOrder.newest => isAr ? 'الأحدث إصداراً' : 'Newest Release',
+        _AlbumSortOrder.mostTracks => isAr ? 'الأكثر ترانيم' : 'Most Tracks',
+        _AlbumSortOrder.titleAsc => isAr ? 'الأبجدي (أ - ي)' : 'Title (A → Z)',
+        _AlbumSortOrder.titleDesc => isAr ? 'الأبجدي (ي - أ)' : 'Title (Z → A)',
+        _AlbumSortOrder.artistAsc => isAr ? 'حسب المرنم' : 'By Artist (A → Z)',
+      };
+}
+
+enum _SongSortOrder {
+  featured,
+  titleAsc,
+  titleDesc,
+  artistAsc,
+  shortest,
+  longest;
+
+  String label(bool isAr) => switch (this) {
+        _SongSortOrder.featured => isAr ? 'المقترحة' : 'Featured',
+        _SongSortOrder.titleAsc => isAr ? 'الأبجدي (أ - ي)' : 'Title (A → Z)',
+        _SongSortOrder.titleDesc => isAr ? 'الأبجدي (ي - أ)' : 'Title (Z → A)',
+        _SongSortOrder.artistAsc => isAr ? 'حسب المرنم' : 'By Artist (A → Z)',
+        _SongSortOrder.shortest => isAr ? 'الأقصر مدة' : 'Shortest First',
+        _SongSortOrder.longest => isAr ? 'الأطول مدة' : 'Longest First',
+      };
+}
+
+enum _ArtistSortOrder {
+  mostSongs,
+  mostAlbums,
+  nameAsc;
+
+  String label(bool isAr) => switch (this) {
+        _ArtistSortOrder.mostSongs => isAr ? 'الأكثر ترانيم' : 'Most Songs',
+        _ArtistSortOrder.mostAlbums => isAr ? 'الأكثر ألبومات' : 'Most Albums',
+        _ArtistSortOrder.nameAsc => isAr ? 'الأبجدي (أ - ي)' : 'Name (A → Z)',
+      };
+}
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
@@ -23,20 +86,42 @@ class ExploreScreen extends ConsumerStatefulWidget {
 }
 
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
+  static const int _songsPageSize = 80;
+
   int _section = 0; // 0 = Books, 1 = Articles, 2 = Worship
-  int _worshipSubTab = 0; // 0 = Albums, 1 = Songs
+  int _worshipSubTab = 0; // 0 = Albums, 1 = Songs, 2 = Artists, 3 = My Music
 
   List<Map<String, dynamic>> _books = const [];
   List<Map<String, dynamic>> _articles = const [];
   List<Map<String, dynamic>> _albums = const [];
   List<Map<String, dynamic>> _songs = const [];
+  List<Map<String, dynamic>> _artists = const [];
 
   final _bookFilterController = TextEditingController();
+  final _articleFilterController = TextEditingController();
   final _musicSearchController = TextEditingController();
   Timer? _musicSearchDebounce;
+
+  // Books & Articles filter/sort state
   String _bookFilter = '';
+  String? _selectedBookCategory;
+  _BookSortOrder _bookSort = _BookSortOrder.featured;
+  String _articleFilter = '';
+
+  // Worship Music filter & sort state
   String _musicQuery = '';
   bool _searchingMusic = false;
+  bool _hasMoreSongs = false;
+  bool _loadingMoreSongs = false;
+  Map<String, dynamic>? _selectedArtistFilter;
+  bool _onlyLikedSongs = false;
+  bool _onlyWithLyrics = false;
+  bool _onlyWithInstrumental = false;
+  bool _onlyWithVocals = false;
+  bool _onlyWithChords = false;
+  _AlbumSortOrder _albumSort = _AlbumSortOrder.featured;
+  _SongSortOrder _songSort = _SongSortOrder.featured;
+  _ArtistSortOrder _artistSort = _ArtistSortOrder.mostSongs;
 
   bool _loading = true;
   String? _error;
@@ -51,6 +136,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   void dispose() {
     _musicSearchDebounce?.cancel();
     _bookFilterController.dispose();
+    _articleFilterController.dispose();
     _musicSearchController.dispose();
     super.dispose();
   }
@@ -68,15 +154,26 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             .catchError((_) => const <Map<String, dynamic>>[]),
         api.fetchArticles().catchError((_) => const <Map<String, dynamic>>[]),
         api
-            .fetchWorshipAlbums(limit: 100)
+            .fetchWorshipAlbums(limit: 120)
             .catchError((_) => const <Map<String, dynamic>>[]),
         api
-            .searchWorshipCatalog(type: 'songs', limit: 40)
+            .searchWorshipCatalog(type: 'songs', limit: _songsPageSize)
+            .catchError((_) => const <String, dynamic>{}),
+        api
+            .searchWorshipCatalog(type: 'artists', limit: 100)
             .catchError((_) => const <String, dynamic>{}),
       ]);
       final rawSongsPayload = results[3] as Map<String, dynamic>;
       final initialSongs = (rawSongsPayload['songs'] is List)
           ? (rawSongsPayload['songs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const <Map<String, dynamic>>[];
+
+      final rawArtistsPayload = results[4] as Map<String, dynamic>;
+      final initialArtists = (rawArtistsPayload['artists'] is List)
+          ? (rawArtistsPayload['artists'] as List)
               .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList()
@@ -88,6 +185,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           _articles = results[1] as List<Map<String, dynamic>>;
           _albums = results[2] as List<Map<String, dynamic>>;
           _songs = initialSongs;
+          _artists = initialArtists;
+          _hasMoreSongs = rawSongsPayload['hasMoreSongs'] == true ||
+              initialSongs.length >= _songsPageSize;
           _loading = false;
         });
       }
@@ -101,67 +201,149 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     }
   }
 
+  Future<void> _refreshSongsFromApi({bool loadMore = false}) async {
+    final api = ref.read(elAppApiClientProvider);
+    final offset = loadMore ? _songs.length : 0;
+    final artistId = _selectedArtistFilter?['id']?.toString();
+    if (loadMore) {
+      if (_loadingMoreSongs || !_hasMoreSongs) return;
+      setState(() => _loadingMoreSongs = true);
+    } else {
+      setState(() => _searchingMusic = true);
+    }
+
+    try {
+      final catalog = await api.searchWorshipCatalog(
+        query: _musicQuery,
+        type: _musicQuery.isEmpty ? 'songs' : 'all',
+        limit: _songsPageSize,
+        offset: offset,
+        artistId: artistId,
+      );
+      final fetched = (catalog['songs'] is List)
+          ? (catalog['songs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const <Map<String, dynamic>>[];
+
+      if (!mounted) return;
+      setState(() {
+        if (loadMore) {
+          final existingIds = _songs.map((s) => '${s['id']}').toSet();
+          final merged = [
+            ..._songs,
+            ...fetched.where((s) => existingIds.add('${s['id']}')),
+          ];
+          _songs = merged;
+        } else {
+          _songs = fetched;
+          if (_musicQuery.isNotEmpty &&
+              fetched.isNotEmpty &&
+              _filteredAndSortedAlbums(ref.read(appStringsProvider).isAr)
+                  .isEmpty &&
+              _worshipSubTab == 0) {
+            _worshipSubTab = 1;
+          }
+        }
+        _hasMoreSongs = catalog['hasMoreSongs'] == true ||
+            fetched.length >= _songsPageSize;
+        _searchingMusic = false;
+        _loadingMoreSongs = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _searchingMusic = false;
+        _loadingMoreSongs = false;
+      });
+    }
+  }
+
   void _onMusicQueryChanged(String value) {
     _musicSearchDebounce?.cancel();
     final trimmed = value.trim();
     setState(() {
       _musicQuery = trimmed;
-      if (trimmed.isNotEmpty) {
-        _searchingMusic = true;
-      }
+      _searchingMusic = true;
     });
 
-    _musicSearchDebounce = Timer(const Duration(milliseconds: 320), () async {
-      final api = ref.read(elAppApiClientProvider);
-      try {
-        if (trimmed.isEmpty) {
-          final catalog =
-              await api.searchWorshipCatalog(type: 'songs', limit: 40);
-          final songs = (catalog['songs'] is List)
-              ? (catalog['songs'] as List)
-                  .whereType<Map>()
-                  .map((e) => Map<String, dynamic>.from(e))
-                  .toList()
-              : const <Map<String, dynamic>>[];
-          if (mounted && _musicQuery.isEmpty) {
-            setState(() {
-              _songs = songs;
-              _searchingMusic = false;
-            });
-          }
-          return;
-        }
-
-        final catalog = await api.searchWorshipCatalog(
-          query: trimmed,
-          type: 'all',
-          limit: 50,
-        );
-        final songs = (catalog['songs'] is List)
-            ? (catalog['songs'] as List)
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList()
-            : const <Map<String, dynamic>>[];
-        if (mounted && _musicQuery == trimmed) {
-          setState(() {
-            _songs = songs;
-            if (songs.isNotEmpty && _filteredAlbums.isEmpty) {
-              _worshipSubTab = 1;
-            }
-            _searchingMusic = false;
-          });
-        }
-      } catch (_) {
-        if (mounted) setState(() => _searchingMusic = false);
-      }
+    _musicSearchDebounce = Timer(const Duration(milliseconds: 280), () {
+      _refreshSongsFromApi(loadMore: false);
     });
   }
 
-  List<Map<String, dynamic>> get _filteredAlbums {
-    if (_musicQuery.isEmpty) return _albums;
+  void _setArtistFilter(Map<String, dynamic>? artist) {
+    setState(() {
+      _selectedArtistFilter = artist;
+    });
+    _refreshSongsFromApi(loadMore: false);
+  }
+
+  bool get _hasActiveSongFilters =>
+      _selectedArtistFilter != null ||
+      _onlyLikedSongs ||
+      _onlyWithLyrics ||
+      _onlyWithInstrumental ||
+      _onlyWithVocals ||
+      _onlyWithChords;
+
+  void _resetAllMusicFilters() {
+    final hadArtist = _selectedArtistFilter != null;
+    setState(() {
+      _selectedArtistFilter = null;
+      _onlyLikedSongs = false;
+      _onlyWithLyrics = false;
+      _onlyWithInstrumental = false;
+      _onlyWithVocals = false;
+      _onlyWithChords = false;
+      _songSort = _SongSortOrder.featured;
+      _albumSort = _AlbumSortOrder.featured;
+    });
+    if (hadArtist) {
+      _refreshSongsFromApi(loadMore: false);
+    }
+  }
+
+  static String _artistDisplayName(Map<String, dynamic> artist, bool isAr) {
+    final ar = (artist['name_ar'] as String?)?.trim() ?? '';
+    final en = (artist['name'] as String?)?.trim() ?? '';
+    if (isAr && ar.isNotEmpty) return ar;
+    return en.isNotEmpty ? en : ar;
+  }
+
+  static String _albumDisplayTitle(Map<String, dynamic> album, bool isAr) {
+    final ar = (album['title_ar'] as String?)?.trim() ?? '';
+    final en = (album['title'] as String?)?.trim() ?? '';
+    if (isAr && ar.isNotEmpty) return ar;
+    return en.isNotEmpty ? en : (ar.isNotEmpty ? ar : 'Album');
+  }
+
+  static String _albumDisplayArtist(Map<String, dynamic> album, bool isAr) {
+    final ar = (album['artist_name_ar'] as String?)?.trim() ?? '';
+    final en = (album['artist_name'] as String?)?.trim() ?? '';
+    if (isAr && ar.isNotEmpty) return ar;
+    return en.isNotEmpty ? en : ar;
+  }
+
+  List<Map<String, dynamic>> _filteredAndSortedAlbums(bool isAr) {
+    final selectedArtistId = _selectedArtistFilter?['id']?.toString() ?? '';
     final q = _musicQuery.toLowerCase();
-    return _albums.where((album) {
+
+    final list = _albums.where((album) {
+      if (selectedArtistId.isNotEmpty) {
+        final primaryId = '${album['artist_id'] ?? ''}';
+        final contributors = album['contributor_artist_ids'] is List
+            ? (album['contributor_artist_ids'] as List)
+                .map((e) => '$e')
+                .toList()
+            : const <String>[];
+        if (primaryId != selectedArtistId &&
+            !contributors.contains(selectedArtistId)) {
+          return false;
+        }
+      }
+      if (q.isEmpty) return true;
       final t = ((album['title'] as String?) ?? '').toLowerCase();
       final tAr = ((album['title_ar'] as String?) ?? '').toLowerCase();
       final a = ((album['artist_name'] as String?) ?? '').toLowerCase();
@@ -171,6 +353,133 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           a.contains(q) ||
           aAr.contains(q);
     }).toList();
+
+    switch (_albumSort) {
+      case _AlbumSortOrder.featured:
+        break;
+      case _AlbumSortOrder.newest:
+        list.sort((a, b) {
+          final da = (a['release_date'] as String?) ?? '';
+          final db = (b['release_date'] as String?) ?? '';
+          return db.compareTo(da);
+        });
+      case _AlbumSortOrder.mostTracks:
+        list.sort((a, b) {
+          final ca = (a['song_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['song_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
+      case _AlbumSortOrder.titleAsc:
+        list.sort(
+          (a, b) => _albumDisplayTitle(a, isAr)
+              .toLowerCase()
+              .compareTo(_albumDisplayTitle(b, isAr).toLowerCase()),
+        );
+      case _AlbumSortOrder.titleDesc:
+        list.sort(
+          (a, b) => _albumDisplayTitle(b, isAr)
+              .toLowerCase()
+              .compareTo(_albumDisplayTitle(a, isAr).toLowerCase()),
+        );
+      case _AlbumSortOrder.artistAsc:
+        list.sort(
+          (a, b) => _albumDisplayArtist(a, isAr)
+              .toLowerCase()
+              .compareTo(_albumDisplayArtist(b, isAr).toLowerCase()),
+        );
+    }
+    return list;
+  }
+
+  List<({Map<String, dynamic> raw, WorshipSongItem item})>
+      _filteredAndSortedSongs(bool isAr, WorshipLibraryState libState) {
+    final selectedArtistId = _selectedArtistFilter?['id']?.toString() ?? '';
+
+    final paired = <({Map<String, dynamic> raw, WorshipSongItem item})>[];
+    for (final raw in _songs) {
+      final item = WorshipSongItem.fromJson(raw);
+      if (selectedArtistId.isNotEmpty &&
+          (item.artistId ?? '') != selectedArtistId) {
+        continue;
+      }
+      if (_onlyLikedSongs && !libState.isLiked(item.id)) continue;
+      if (_onlyWithLyrics && !item.hasLyrics) continue;
+      if (_onlyWithInstrumental && !item.hasInstrumental) continue;
+      if (_onlyWithVocals && !item.hasVocals) continue;
+      if (_onlyWithChords && !item.hasChords) continue;
+      paired.add((raw: raw, item: item));
+    }
+
+    switch (_songSort) {
+      case _SongSortOrder.featured:
+        break;
+      case _SongSortOrder.titleAsc:
+        paired.sort(
+          (a, b) => a.item
+              .displayTitle(isAr)
+              .toLowerCase()
+              .compareTo(b.item.displayTitle(isAr).toLowerCase()),
+        );
+      case _SongSortOrder.titleDesc:
+        paired.sort(
+          (a, b) => b.item
+              .displayTitle(isAr)
+              .toLowerCase()
+              .compareTo(a.item.displayTitle(isAr).toLowerCase()),
+        );
+      case _SongSortOrder.artistAsc:
+        paired.sort(
+          (a, b) => a.item
+              .displayArtist(isAr)
+              .toLowerCase()
+              .compareTo(b.item.displayArtist(isAr).toLowerCase()),
+        );
+      case _SongSortOrder.shortest:
+        paired.sort((a, b) {
+          final da = a.item.durationSeconds ?? 999999;
+          final db = b.item.durationSeconds ?? 999999;
+          return da.compareTo(db);
+        });
+      case _SongSortOrder.longest:
+        paired.sort((a, b) {
+          final da = a.item.durationSeconds ?? 0;
+          final db = b.item.durationSeconds ?? 0;
+          return db.compareTo(da);
+        });
+    }
+    return paired;
+  }
+
+  List<Map<String, dynamic>> _filteredAndSortedArtists(bool isAr) {
+    final q = _musicQuery.toLowerCase();
+    final list = _artists.where((artist) {
+      if (q.isEmpty) return true;
+      final en = ((artist['name'] as String?) ?? '').toLowerCase();
+      final ar = ((artist['name_ar'] as String?) ?? '').toLowerCase();
+      return en.contains(q) || ar.contains(q);
+    }).toList();
+
+    switch (_artistSort) {
+      case _ArtistSortOrder.mostSongs:
+        list.sort((a, b) {
+          final ca = (a['song_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['song_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
+      case _ArtistSortOrder.mostAlbums:
+        list.sort((a, b) {
+          final ca = (a['album_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['album_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
+      case _ArtistSortOrder.nameAsc:
+        list.sort(
+          (a, b) => _artistDisplayName(a, isAr)
+              .toLowerCase()
+              .compareTo(_artistDisplayName(b, isAr).toLowerCase()),
+        );
+    }
+    return list;
   }
 
   static ({String title, String description}) _localizedBookInfo(
@@ -186,10 +495,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         final locTitle = (entry['title'] as String?)?.trim() ?? '';
         final locDesc = (entry['description'] as String?)?.trim() ?? '';
         return (
-          title:
-              (locTitle.isNotEmpty && locTitle != 'N/A') ? locTitle : fallbackTitle,
-          description:
-              (locDesc.isNotEmpty && locDesc != 'N/A') ? locDesc : fallbackDesc,
+          title: (locTitle.isNotEmpty && locTitle != 'N/A')
+              ? locTitle
+              : fallbackTitle,
+          description: (locDesc.isNotEmpty && locDesc != 'N/A')
+              ? locDesc
+              : fallbackDesc,
         );
       }
     }
@@ -273,6 +584,135 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     );
   }
 
+  void _openArtistShowcase(Map<String, dynamic> artist) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _WorshipArtistShowcaseSheet(
+        artist: artist,
+        allAlbums: _albums,
+        onOpenAlbum: (album) => _openAlbumTracks(album),
+      ),
+    );
+  }
+
+  void _openArtistFilterPicker(bool isAr) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ArtistFilterPickerSheet(
+        artists: _artists,
+        selectedArtistId: _selectedArtistFilter?['id']?.toString(),
+        isAr: isAr,
+        onSelect: (artist) => _setArtistFilter(artist),
+      ),
+    );
+  }
+
+  void _openMusicSortPicker(bool isAr) {
+    final colors = context.elColors;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isAr ? 'ترتيب العرض' : 'Sort & Order',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: colors.foreground,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (_worshipSubTab == 0)
+                for (final opt in _AlbumSortOrder.values)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      _albumSort == opt
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: _albumSort == opt
+                          ? colors.primaryCyan
+                          : colors.mutedForeground,
+                    ),
+                    title: Text(
+                      opt.label(isAr),
+                      style: TextStyle(
+                        fontWeight: _albumSort == opt
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    onTap: () {
+                      setState(() => _albumSort = opt);
+                      Navigator.of(ctx).pop();
+                    },
+                  )
+              else if (_worshipSubTab == 1)
+                for (final opt in _SongSortOrder.values)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      _songSort == opt
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: _songSort == opt
+                          ? colors.primaryCyan
+                          : colors.mutedForeground,
+                    ),
+                    title: Text(
+                      opt.label(isAr),
+                      style: TextStyle(
+                        fontWeight: _songSort == opt
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    onTap: () {
+                      setState(() => _songSort = opt);
+                      Navigator.of(ctx).pop();
+                    },
+                  )
+              else
+                for (final opt in _ArtistSortOrder.values)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      _artistSort == opt
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: _artistSort == opt
+                          ? colors.primaryCyan
+                          : colors.mutedForeground,
+                    ),
+                    title: Text(
+                      opt.label(isAr),
+                      style: TextStyle(
+                        fontWeight: _artistSort == opt
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    onTap: () {
+                      setState(() => _artistSort = opt);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.elColors;
@@ -346,28 +786,59 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. Theological Books Library (with Base64 + Network Cover Support)
+  // 1. Theological Books Library (Category Filters, Sorting & Chat with Book)
   // ---------------------------------------------------------------------------
 
   Widget _buildBooksSection(ElAppColors colors, AppStrings strings) {
     final lang = strings.language;
+    final isAr = strings.isAr;
     final query = _bookFilter.trim().toLowerCase();
+
+    final categories = <String>[];
+    for (final b in _books) {
+      final cat = ((b['category'] as String?) ?? '').trim();
+      if (cat.isNotEmpty && !categories.contains(cat)) {
+        categories.add(cat);
+      }
+    }
+
     final filtered = _books.where((book) {
+      final rawCat = ((book['category'] as String?) ?? '').trim();
+      if (_selectedBookCategory != null && rawCat != _selectedBookCategory) {
+        return false;
+      }
       if (query.isEmpty) return true;
       final loc = _localizedBookInfo(book, lang);
       final rawTitle = ((book['title'] as String?) ?? '').toLowerCase();
       final author = ((book['author'] as String?) ?? '').toLowerCase();
-      final category = ((book['category'] as String?) ?? '').toLowerCase();
       return rawTitle.contains(query) ||
           loc.title.toLowerCase().contains(query) ||
           author.contains(query) ||
-          category.contains(query);
+          rawCat.toLowerCase().contains(query);
     }).toList();
+
+    switch (_bookSort) {
+      case _BookSortOrder.featured:
+        break;
+      case _BookSortOrder.titleAsc:
+        filtered.sort(
+          (a, b) => _localizedBookInfo(a, lang)
+              .title
+              .toLowerCase()
+              .compareTo(_localizedBookInfo(b, lang).title.toLowerCase()),
+        );
+      case _BookSortOrder.mostSegments:
+        filtered.sort((a, b) {
+          final ca = (a['chunk_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['chunk_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
+    }
 
     if (_books.isEmpty) {
       return Center(
         child: Text(
-          strings.isAr ? 'لا توجد كتب متاحة حالياً.' : 'No books available.',
+          isAr ? 'لا توجد كتب متاحة حالياً.' : 'No books available.',
           style: TextStyle(color: colors.mutedForeground),
         ),
       );
@@ -381,7 +852,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             controller: _bookFilterController,
             onChanged: (v) => setState(() => _bookFilter = v),
             decoration: InputDecoration(
-              hintText: strings.isAr
+              hintText: isAr
                   ? 'ابحث في المكتبة اللاهوتية (${_books.length} كتاب)...'
                   : 'Search theological library (${_books.length} books)...',
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
@@ -401,11 +872,60 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             ),
           ),
         ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          child: Row(
+            children: [
+              PopupMenuButton<_BookSortOrder>(
+                initialValue: _bookSort,
+                onSelected: (next) => setState(() => _bookSort = next),
+                itemBuilder: (_) => [
+                  for (final s in _BookSortOrder.values)
+                    PopupMenuItem(
+                      value: s,
+                      child: Text(s.label(isAr)),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: StatusPill(
+                    label: _bookSort.label(isAr),
+                    icon: Icons.swap_vert_rounded,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(isAr ? 'الكل' : 'All'),
+                  selected: _selectedBookCategory == null,
+                  onSelected: (_) =>
+                      setState(() => _selectedBookCategory = null),
+                ),
+              ),
+              for (final cat in categories)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(_localizeBookCategory(cat, isAr)),
+                    selected: _selectedBookCategory == cat,
+                    onSelected: (_) => setState(
+                      () => _selectedBookCategory =
+                          _selectedBookCategory == cat ? null : cat,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
         Expanded(
           child: filtered.isEmpty
               ? Center(
                   child: Text(
-                    strings.isAr
+                    isAr
                         ? 'لا توجد كتب مطابقة للبحث.'
                         : 'No matching books found.',
                     style: TextStyle(color: colors.mutedForeground),
@@ -425,8 +945,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     final loc = _localizedBookInfo(book, lang);
                     final author = (book['author'] as String?) ?? '';
                     final rawCategory = (book['category'] as String?) ?? '';
-                    final category =
-                        _localizeBookCategory(rawCategory, strings.isAr);
+                    final category = _localizeBookCategory(rawCategory, isAr);
                     final coverUrl = (book['cover_url'] as String?) ??
                         (book['cover_image'] as String?) ??
                         (book['coverUrl'] as String?) ??
@@ -479,7 +998,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                               ),
                                               const SizedBox(width: 4),
                                               Text(
-                                                strings.isAr ? 'حاور' : 'Chat',
+                                                isAr ? 'حاور' : 'Chat',
                                                 style: const TextStyle(
                                                   fontSize: 10.5,
                                                   fontWeight: FontWeight.w800,
@@ -504,7 +1023,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                                     loc.title,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    fallbackRtl: strings.isAr,
+                                    fallbackRtl: isAr,
                                     style: const TextStyle(
                                       fontSize: 13.2,
                                       fontWeight: FontWeight.w800,
@@ -538,7 +1057,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Theological Articles
+  // 2. Theological Articles (with live search)
   // ---------------------------------------------------------------------------
 
   Widget _buildArticlesList(ElAppColors colors, AppStrings strings) {
@@ -553,87 +1072,149 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-      itemCount: _articles.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final article = _articles[index];
-        final title = (article['title'] as String?) ?? 'Article';
-        final rawExcerpt = (article['excerpt'] as String?) ??
-            (article['summary'] as String?) ??
-            '';
-        final excerpt = HtmlContentNormalizer.toPlainText(rawExcerpt);
-        final category = (article['category'] as String?) ?? '';
-        final coverUrl = (article['cover_image'] as String?) ??
-            (article['cover_url'] as String?) ??
-            '';
+    final q = _articleFilter.trim().toLowerCase();
+    final filtered = _articles.where((article) {
+      if (q.isEmpty) return true;
+      final title = ((article['title'] as String?) ?? '').toLowerCase();
+      final summary = ((article['summary'] as String?) ??
+              (article['excerpt'] as String?) ??
+              '')
+          .toLowerCase();
+      return title.contains(q) || summary.contains(q);
+    }).toList();
 
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => _openArticleReader(article),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (coverUrl.trim().isNotEmpty)
-                  SizedBox(
-                    height: 150,
-                    child: ElMediaImage(
-                      imageUrl: coverUrl,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (category.isNotEmpty) ...[
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: StatusPill(label: category),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      BidiText(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      if (excerpt.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        BidiText(
-                          excerpt,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: colors.mutedForeground,
-                            height: 1.45,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: TextField(
+            controller: _articleFilterController,
+            onChanged: (v) => setState(() => _articleFilter = v),
+            decoration: InputDecoration(
+              hintText: strings.isAr
+                  ? 'ابحث في المقالات اللاهوتية...'
+                  : 'Search theological articles...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: _articleFilter.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      onPressed: () {
+                        _articleFilterController.clear();
+                        setState(() => _articleFilter = '');
+                      },
+                    )
+                  : null,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
             ),
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    strings.isAr
+                        ? 'لا توجد مقالات مطابقة.'
+                        : 'No matching articles.',
+                    style: TextStyle(color: colors.mutedForeground),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  itemBuilder: (context, index) {
+                    final article = filtered[index];
+                    final title = (article['title'] as String?) ?? 'Article';
+                    final rawExcerpt = (article['excerpt'] as String?) ??
+                        (article['summary'] as String?) ??
+                        '';
+                    final excerpt = HtmlContentNormalizer.toPlainText(rawExcerpt);
+                    final category = (article['category'] as String?) ?? '';
+                    final coverUrl = (article['cover_image'] as String?) ??
+                        (article['cover_url'] as String?) ??
+                        '';
+
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => _openArticleReader(article),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (coverUrl.trim().isNotEmpty)
+                              SizedBox(
+                                height: 150,
+                                child: ElMediaImage(
+                                  imageUrl: coverUrl,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (category.isNotEmpty) ...[
+                                    Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: StatusPill(label: category),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  BidiText(
+                                    title,
+                                    style: const TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  if (excerpt.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    BidiText(
+                                      excerpt,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: colors.mutedForeground,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Worship Music Hub (Albums & Songs with Lyrics + 3 Stem Badges)
+  // 3. Worship Music Hub (Filtering, Ordering, Artists, Liked Songs & Playlists)
   // ---------------------------------------------------------------------------
 
   Widget _buildWorshipSection(ElAppColors colors, AppStrings strings) {
     final isAr = strings.isAr;
-    final filteredAlbums = _filteredAlbums;
+    final libState = ref.watch(worshipLibraryControllerProvider);
+    final filteredAlbums = _filteredAndSortedAlbums(isAr);
+    final filteredSongs = _filteredAndSortedSongs(isAr, libState);
+    final filteredArtists = _filteredAndSortedArtists(isAr);
+
+    final activeSortLabel = switch (_worshipSubTab) {
+      0 => _albumSort.label(isAr),
+      1 => _songSort.label(isAr),
+      _ => _artistSort.label(isAr),
+    };
 
     return Column(
       children: [
@@ -673,7 +1254,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
           child: ElTopSegmentedBar<int>(
             height: 38,
             compact: true,
@@ -683,22 +1264,123 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               ElSegmentItem<int>(
                 value: 0,
                 icon: Icons.album_outlined,
-                label: isAr ? 'الألبومات' : 'Albums',
+                label: isAr ? 'ألبومات' : 'Albums',
                 badge: '${filteredAlbums.length}',
               ),
               ElSegmentItem<int>(
                 value: 1,
                 icon: Icons.queue_music_rounded,
-                label: isAr ? 'الترانيم' : 'Songs',
-                badge: _songs.isNotEmpty ? '${_songs.length}' : null,
+                label: isAr ? 'ترانيم' : 'Songs',
+                badge: filteredSongs.isNotEmpty
+                    ? '${filteredSongs.length}'
+                    : null,
+              ),
+              ElSegmentItem<int>(
+                value: 2,
+                icon: Icons.mic_external_on_rounded,
+                label: strings.artistsTab,
+              ),
+              ElSegmentItem<int>(
+                value: 3,
+                icon: Icons.favorite_border_rounded,
+                label: strings.myMusicTab,
+                badge: libState.likedSongs.isNotEmpty
+                    ? '${libState.likedSongs.length}'
+                    : null,
               ),
             ],
           ),
         ),
+        if (_worshipSubTab != 3)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: [
+                StatusPill(
+                  label: activeSortLabel,
+                  icon: Icons.swap_vert_rounded,
+                  onTap: () => _openMusicSortPicker(isAr),
+                ),
+                if (_worshipSubTab == 0 || _worshipSubTab == 1) ...[
+                  const SizedBox(width: 6),
+                  StatusPill(
+                    label: _selectedArtistFilter != null
+                        ? _artistDisplayName(_selectedArtistFilter!, isAr)
+                        : strings.allArtists,
+                    icon: _selectedArtistFilter != null
+                        ? Icons.close_rounded
+                        : Icons.person_search_rounded,
+                    color: _selectedArtistFilter != null
+                        ? colors.primaryCyan
+                        : null,
+                    onTap: () {
+                      if (_selectedArtistFilter != null) {
+                        _setArtistFilter(null);
+                      } else {
+                        _openArtistFilterPicker(isAr);
+                      }
+                    },
+                  ),
+                ],
+                if (_worshipSubTab == 1) ...[
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? '❤️ المفضلة' : '❤️ Liked'),
+                    selected: _onlyLikedSongs,
+                    onSelected: (v) => setState(() => _onlyLikedSongs = v),
+                  ),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? 'كلمات' : 'Lyrics'),
+                    selected: _onlyWithLyrics,
+                    onSelected: (v) => setState(() => _onlyWithLyrics = v),
+                  ),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? 'موسيقى فقط' : 'Instrumental'),
+                    selected: _onlyWithInstrumental,
+                    onSelected: (v) =>
+                        setState(() => _onlyWithInstrumental = v),
+                  ),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? 'صوت فقط' : 'Vocals'),
+                    selected: _onlyWithVocals,
+                    onSelected: (v) => setState(() => _onlyWithVocals = v),
+                  ),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? 'كوردات' : 'Chords'),
+                    selected: _onlyWithChords,
+                    onSelected: (v) => setState(() => _onlyWithChords = v),
+                  ),
+                  if (_hasActiveSongFilters) ...[
+                    const SizedBox(width: 6),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _resetAllMusicFilters,
+                      child: Text(isAr ? 'إعادة ضبط' : 'Reset'),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
         Expanded(
-          child: _worshipSubTab == 0
-              ? _buildAlbumsGrid(filteredAlbums, colors, strings)
-              : _buildSongsList(_songs, colors, strings),
+          child: switch (_worshipSubTab) {
+            0 => _buildAlbumsGrid(filteredAlbums, colors, strings),
+            1 => _buildSongsList(filteredSongs, colors, strings),
+            2 => _buildArtistsGrid(filteredArtists, colors, strings),
+            _ => _buildMyMusicSection(libState, colors, strings),
+          },
         ),
       ],
     );
@@ -709,10 +1391,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     ElAppColors colors,
     AppStrings strings,
   ) {
+    final isAr = strings.isAr;
     if (albums.isEmpty) {
       return Center(
         child: Text(
-          strings.isAr
+          isAr
               ? 'لا توجد ألبومات ترانيم مطابقة.'
               : 'No matching worship albums.',
           style: TextStyle(color: colors.mutedForeground),
@@ -721,7 +1404,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     }
 
     return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
         mainAxisSpacing: 14,
@@ -731,14 +1414,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       itemCount: albums.length,
       itemBuilder: (context, index) {
         final album = albums[index];
-        final title = (strings.isAr &&
-                (album['title_ar'] as String?)?.isNotEmpty == true)
-            ? album['title_ar'] as String
-            : ((album['title'] as String?) ?? 'Album');
-        final artist = (strings.isAr &&
-                (album['artist_name_ar'] as String?)?.isNotEmpty == true)
-            ? album['artist_name_ar'] as String
-            : ((album['artist_name'] as String?) ?? '');
+        final title = _albumDisplayTitle(album, isAr);
+        final artist = _albumDisplayArtist(album, isAr);
         final cover = (album['cover_image'] as String?) ?? '';
         final songCount = album['song_count'] is int
             ? album['song_count'] as int
@@ -781,9 +1458,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              strings.isAr
-                                  ? '$songCount ترنيمة'
-                                  : '$songCount tracks',
+                              isAr ? '$songCount ترنيمة' : '$songCount tracks',
                               style: const TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -833,51 +1508,993 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   Widget _buildSongsList(
-    List<Map<String, dynamic>> rawSongs,
+    List<({Map<String, dynamic> raw, WorshipSongItem item})> pairedSongs,
     ElAppColors colors,
     AppStrings strings,
   ) {
     final isAr = strings.isAr;
     final audio = ref.watch(audioDockControllerProvider);
+    final libState = ref.watch(worshipLibraryControllerProvider);
 
-    if (rawSongs.isEmpty) {
+    if (pairedSongs.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isAr ? 'لا توجد ترانيم مطابقة.' : 'No matching worship tracks.',
+              style: TextStyle(color: colors.mutedForeground),
+            ),
+            if (_hasActiveSongFilters) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _resetAllMusicFilters,
+                icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                label: Text(isAr ? 'إلغاء الفلاتر' : 'Clear Filters'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final allItems = pairedSongs.map((p) => p.item).toList();
+    final allRaw = pairedSongs.map((p) => p.raw).toList();
+    final showLoadMore = _hasMoreSongs && !_onlyLikedSongs;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+          child: Row(
+            children: [
+              Text(
+                isAr
+                    ? '${pairedSongs.length} ترنيمة'
+                    : '${pairedSongs.length} songs',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: colors.mutedForeground,
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () {
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .playWorshipQueue(allItems, shuffle: false);
+                },
+                icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                label: Text(isAr ? 'تشغيل الكل' : 'Play All'),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () {
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .playWorshipQueue(allItems, shuffle: true);
+                },
+                icon: const Icon(Icons.shuffle_rounded, size: 16),
+                label: Text(isAr ? 'عشوائي' : 'Shuffle'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+            itemCount: pairedSongs.length + (showLoadMore ? 1 : 0),
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              if (index == pairedSongs.length) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: _loadingMoreSongs
+                          ? null
+                          : () => _refreshSongsFromApi(loadMore: true),
+                      icon: _loadingMoreSongs
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.expand_more_rounded),
+                      label: Text(
+                        isAr ? 'تحميل المزيد من الترانيم' : 'Load More Songs',
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              final entry = pairedSongs[index];
+              final item = entry.item;
+              final isActive =
+                  audio.currentSong?.id == item.id && !audio.isTts;
+
+              return _WorshipSongTile(
+                item: item,
+                isActive: isActive,
+                isPlaying: isActive && audio.isPlaying,
+                isLiked: libState.isLiked(item.id),
+                isAr: isAr,
+                onToggleLike: () {
+                  HapticFeedback.lightImpact();
+                  ref
+                      .read(worshipLibraryControllerProvider.notifier)
+                      .toggleLike(item);
+                },
+                onAddToPlaylist: () =>
+                    showAddToWorshipPlaylistSheet(context, songs: [item]),
+                onPlayNext: () {
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .playNextInQueue(item);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        isAr ? 'ستُشغَّل تالياً' : 'Playing next in queue',
+                      ),
+                    ),
+                  );
+                },
+                onAddToQueue: () {
+                  ref.read(audioDockControllerProvider.notifier).addToQueue(item);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        isAr ? 'تمت الإضافة لقائمة التشغيل' : 'Added to queue',
+                      ),
+                    ),
+                  );
+                },
+                onPlay: ({WorshipTrackMode? mode, bool openLyrics = false}) {
+                  ref.read(audioDockControllerProvider.notifier).playWorshipSong(
+                        entry.raw,
+                        queueContext: allRaw,
+                        initialMode: mode,
+                      );
+                  if (openLyrics) {
+                    showWorshipPlayerSheet(
+                      context,
+                      initialTab: WorshipPlayerTab.lyrics,
+                    );
+                  }
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildArtistsGrid(
+    List<Map<String, dynamic>> artists,
+    ElAppColors colors,
+    AppStrings strings,
+  ) {
+    final isAr = strings.isAr;
+    if (artists.isEmpty) {
       return Center(
         child: Text(
-          isAr ? 'لا توجد ترانيم مطابقة.' : 'No matching worship tracks.',
+          isAr ? 'لا يوجد مرنمون مطابقون.' : 'No matching worship artists.',
           style: TextStyle(color: colors.mutedForeground),
         ),
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
-      itemCount: rawSongs.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 14,
+        crossAxisSpacing: 14,
+        childAspectRatio: 0.92,
+      ),
+      itemCount: artists.length,
       itemBuilder: (context, index) {
-        final raw = rawSongs[index];
-        final item = WorshipSongItem.fromJson(raw);
-        final isActive = audio.currentSong?.id == item.id && !audio.isTts;
+        final artist = artists[index];
+        final name = _artistDisplayName(artist, isAr);
+        final img = (artist['profile_image'] as String?) ??
+            (artist['cover_image'] as String?) ??
+            '';
+        final songCount = (artist['song_count'] as num?)?.toInt() ?? 0;
+        final albumCount = (artist['album_count'] as num?)?.toInt() ?? 0;
 
-        return _WorshipSongTile(
-          item: item,
-          isActive: isActive,
-          isPlaying: isActive && audio.isPlaying,
-          isAr: isAr,
-          onPlay: ({WorshipTrackMode? mode, bool openLyrics = false}) {
-            ref.read(audioDockControllerProvider.notifier).playWorshipSong(
-                  raw,
-                  queueContext: rawSongs,
-                  initialMode: mode,
-                );
-            if (openLyrics) {
-              showWorshipPlayerSheet(
-                context,
-                initialTab: WorshipPlayerTab.lyrics,
-              );
-            }
-          },
+        return Card(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => _openArtistShowcase(artist),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 78,
+                    height: 78,
+                    child: ClipOval(
+                      child: ElMediaImage(
+                        imageUrl: img,
+                        fit: BoxFit.cover,
+                        fallback: ColoredBox(
+                          color: colors.surfaceLow,
+                          child: Icon(
+                            Icons.mic_external_on_rounded,
+                            size: 34,
+                            color: colors.primaryCyan,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  BidiText(
+                    name,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isAr
+                        ? '$songCount ترنيمة • $albumCount ألبوم'
+                        : '$songCount songs • $albumCount albums',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildMyMusicSection(
+    WorshipLibraryState libState,
+    ElAppColors colors,
+    AppStrings strings,
+  ) {
+    final isAr = strings.isAr;
+    final liked = libState.likedSongs;
+    final recent = libState.recentlyPlayed;
+    final playlists = libState.customPlaylists;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+      children: [
+        // 1. Liked Songs Hero Card
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => showWorshipPlaylistDetailSheet(
+              context,
+              playlistId: kLikedSongsPlaylistId,
+            ),
+            child: Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    const Color(0xFFEC4899).withValues(alpha: 0.22),
+                    colors.primaryCyan.withValues(alpha: 0.16),
+                  ],
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFEC4899), Color(0xFF8B5CF6)],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(
+                      Icons.favorite_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          strings.likedSongsTitle,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          isAr
+                              ? '${liked.length} ترنيمة محفوظة ومتزامنة'
+                              : '${liked.length} saved & cloud-synced hymns',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (liked.isNotEmpty)
+                    IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: colors.primaryCyan,
+                        foregroundColor: colors.primaryForeground,
+                      ),
+                      onPressed: () {
+                        ref
+                            .read(audioDockControllerProvider.notifier)
+                            .playWorshipQueue(liked);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded),
+                    )
+                  else
+                    const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        // 2. Recently Played Horizontal Strip
+        if (recent.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Text(
+            strings.recentlyPlayedTitle,
+            style: const TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 146,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: recent.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final item = recent[index];
+                return SizedBox(
+                  width: 112,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      ref
+                          .read(audioDockControllerProvider.notifier)
+                          .playWorshipQueue(recent, startIndex: index);
+                    },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 112,
+                          height: 98,
+                          child: ElMediaImage(
+                            imageUrl: item.rawCover,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        BidiText(
+                          item.displayTitle(isAr),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        BidiText(
+                          item.displayArtist(isAr),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+
+        // 3. Custom Synced Playlists Section
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                strings.playlistsTitle,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => showCreateWorshipPlaylistDialog(context, ref),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(strings.newPlaylist),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (playlists.isEmpty)
+          GlassPanel(
+            blurSigma: 0,
+            backgroundColor: colors.card,
+            child: Column(
+              children: [
+                Icon(
+                  Icons.library_music_outlined,
+                  size: 36,
+                  color: colors.primaryCyan,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isAr
+                      ? 'أنشئ قوائم تشغيل خاصة لترانيمك المفضلة وتزامنها تلقائياً مع حسابك على الويب والموبايل.'
+                      : 'Create custom worship playlists synced across your web and mobile EL App account.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.mutedForeground,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ElPrimaryButton(
+                  fullWidth: false,
+                  useGradient: true,
+                  icon: Icons.add_rounded,
+                  label: strings.newPlaylist,
+                  onPressed: () =>
+                      showCreateWorshipPlaylistDialog(context, ref),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final pl in playlists)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  leading: SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: ElMediaImage(
+                      imageUrl: pl.effectiveCover,
+                      borderRadius: BorderRadius.circular(12),
+                      fallback: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.surfaceLow,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          Icons.queue_music_rounded,
+                          color: colors.primaryCyan,
+                        ),
+                      ),
+                    ),
+                  ),
+                  title: BidiText(
+                    pl.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Text(
+                    isAr
+                        ? '${pl.songs.length} ترنيمة'
+                        : '${pl.songs.length} tracks',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                  trailing: pl.songs.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(
+                            Icons.play_circle_fill_rounded,
+                            color: colors.primaryCyan,
+                            size: 30,
+                          ),
+                          onPressed: () {
+                            ref
+                                .read(audioDockControllerProvider.notifier)
+                                .playWorshipQueue(pl.songs);
+                          },
+                        )
+                      : const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showWorshipPlaylistDetailSheet(
+                    context,
+                    playlistId: pl.id,
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _ArtistFilterPickerSheet extends StatefulWidget {
+  const _ArtistFilterPickerSheet({
+    required this.artists,
+    required this.selectedArtistId,
+    required this.isAr,
+    required this.onSelect,
+  });
+
+  final List<Map<String, dynamic>> artists;
+  final String? selectedArtistId;
+  final bool isAr;
+  final void Function(Map<String, dynamic>? artist) onSelect;
+
+  @override
+  State<_ArtistFilterPickerSheet> createState() =>
+      _ArtistFilterPickerSheetState();
+}
+
+class _ArtistFilterPickerSheetState extends State<_ArtistFilterPickerSheet> {
+  String _search = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.elColors;
+    final q = _search.trim().toLowerCase();
+    final filtered = widget.artists.where((a) {
+      if (q.isEmpty) return true;
+      final en = ((a['name'] as String?) ?? '').toLowerCase();
+      final ar = ((a['name_ar'] as String?) ?? '').toLowerCase();
+      return en.contains(q) || ar.contains(q);
+    }).toList();
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.74,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 14,
+          bottom: MediaQuery.viewInsetsOf(context).bottom + 14,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              widget.isAr ? 'تصفية حسب المرنم' : 'Filter by Artist',
+              style: TextStyle(
+                fontSize: 17.5,
+                fontWeight: FontWeight.w900,
+                color: colors.foreground,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              onChanged: (v) => setState(() => _search = v),
+              decoration: InputDecoration(
+                hintText:
+                    widget.isAr ? 'ابحث عن مرنم أو فريق...' : 'Search artist...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView.builder(
+                itemCount: filtered.length + 1,
+                itemBuilder: (context, idx) {
+                  if (idx == 0) {
+                    final allSelected = widget.selectedArtistId == null;
+                    return ListTile(
+                      selected: allSelected,
+                      leading: const Icon(Icons.people_outline_rounded),
+                      title: Text(
+                        widget.isAr ? 'كل المرنمين' : 'All Artists',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      onTap: () {
+                        widget.onSelect(null);
+                        Navigator.of(context).pop();
+                      },
+                    );
+                  }
+                  final artist = filtered[idx - 1];
+                  final id = '${artist['id'] ?? ''}';
+                  final selected = id == widget.selectedArtistId;
+                  final name =
+                      _ExploreScreenState._artistDisplayName(artist, widget.isAr);
+                  final count = (artist['song_count'] as num?)?.toInt() ?? 0;
+
+                  return ListTile(
+                    selected: selected,
+                    leading: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: ClipOval(
+                        child: ElMediaImage(
+                          imageUrl: (artist['profile_image'] as String?) ?? '',
+                          fallback: ColoredBox(
+                            color: colors.surfaceLow,
+                            child: Icon(
+                              Icons.mic_rounded,
+                              size: 18,
+                              color: colors.primaryCyan,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    title: BidiText(
+                      name,
+                      style: TextStyle(
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                    trailing: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.mutedForeground,
+                      ),
+                    ),
+                    onTap: () {
+                      widget.onSelect(artist);
+                      Navigator.of(context).pop();
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorshipArtistShowcaseSheet extends ConsumerStatefulWidget {
+  const _WorshipArtistShowcaseSheet({
+    required this.artist,
+    required this.allAlbums,
+    required this.onOpenAlbum,
+  });
+
+  final Map<String, dynamic> artist;
+  final List<Map<String, dynamic>> allAlbums;
+  final void Function(Map<String, dynamic> album) onOpenAlbum;
+
+  @override
+  ConsumerState<_WorshipArtistShowcaseSheet> createState() =>
+      _WorshipArtistShowcaseSheetState();
+}
+
+class _WorshipArtistShowcaseSheetState
+    extends ConsumerState<_WorshipArtistShowcaseSheet> {
+  List<Map<String, dynamic>> _songs = const [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadArtistSongs();
+  }
+
+  Future<void> _loadArtistSongs() async {
+    final artistId = '${widget.artist['id'] ?? ''}';
+    try {
+      final catalog = await ref
+          .read(elAppApiClientProvider)
+          .searchWorshipCatalog(type: 'songs', artistId: artistId, limit: 120);
+      final list = (catalog['songs'] is List)
+          ? (catalog['songs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const <Map<String, dynamic>>[];
+      if (mounted) {
+        setState(() {
+          _songs = list;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.elColors;
+    final isAr = ref.watch(appStringsProvider).isAr;
+    final audio = ref.watch(audioDockControllerProvider);
+    final libState = ref.watch(worshipLibraryControllerProvider);
+
+    final artistId = '${widget.artist['id'] ?? ''}';
+    final name = _ExploreScreenState._artistDisplayName(widget.artist, isAr);
+    final img = (widget.artist['profile_image'] as String?) ??
+        (widget.artist['cover_image'] as String?) ??
+        '';
+    final bio = isAr
+        ? ((widget.artist['bio_ar'] as String?) ??
+            (widget.artist['bio'] as String?) ??
+            '')
+        : ((widget.artist['bio'] as String?) ??
+            (widget.artist['bio_ar'] as String?) ??
+            '');
+
+    final artistAlbums = widget.allAlbums.where((a) {
+      final primary = '${a['artist_id'] ?? ''}';
+      final contribs = a['contributor_artist_ids'] is List
+          ? (a['contributor_artist_ids'] as List).map((e) => '$e').toList()
+          : const <String>[];
+      return primary == artistId || contribs.contains(artistId);
+    }).toList();
+
+    final songItems = _songs.map(WorshipSongItem.fromJson).toList();
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.88,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 72,
+                  height: 72,
+                  child: ClipOval(
+                    child: ElMediaImage(
+                      imageUrl: img,
+                      fallback: ColoredBox(
+                        color: colors.surfaceLow,
+                        child: Icon(
+                          Icons.mic_external_on_rounded,
+                          size: 34,
+                          color: colors.primaryCyan,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      BidiText(
+                        name,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: colors.foreground,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        isAr
+                            ? '${_songs.length} ترنيمة • ${artistAlbums.length} ألبوم'
+                            : '${_songs.length} songs • ${artistAlbums.length} albums',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.primaryCyan,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (bio.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              BidiText(
+                bio.trim(),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: colors.mutedForeground,
+                  height: 1.4,
+                ),
+              ),
+            ],
+            if (!_loading && songItems.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElPrimaryButton(
+                      useGradient: true,
+                      icon: Icons.play_arrow_rounded,
+                      label: isAr ? 'تشغيل الكل' : 'Play All',
+                      onPressed: () {
+                        ref
+                            .read(audioDockControllerProvider.notifier)
+                            .playWorshipQueue(songItems);
+                        Navigator.of(context).pop();
+                        showWorshipPlayerSheet(context);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                      ),
+                      onPressed: () {
+                        ref
+                            .read(audioDockControllerProvider.notifier)
+                            .playWorshipQueue(songItems, shuffle: true);
+                        Navigator.of(context).pop();
+                        showWorshipPlayerSheet(context);
+                      },
+                      icon: const Icon(Icons.shuffle_rounded, size: 18),
+                      label: Text(isAr ? 'عشوائي' : 'Shuffle'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (artistAlbums.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                height: 118,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: artistAlbums.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, idx) {
+                    final alb = artistAlbums[idx];
+                    final albTitle =
+                        _ExploreScreenState._albumDisplayTitle(alb, isAr);
+                    return SizedBox(
+                      width: 96,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          widget.onOpenAlbum(alb);
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 96,
+                              height: 86,
+                              child: ElMediaImage(
+                                imageUrl:
+                                    (alb['cover_image'] as String?) ?? '',
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            BidiText(
+                              albTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.separated(
+                      itemCount: _songs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final raw = _songs[index];
+                        final item = songItems[index];
+                        final isActive =
+                            audio.currentSong?.id == item.id && !audio.isTts;
+                        return _WorshipSongTile(
+                          item: item,
+                          isActive: isActive,
+                          isPlaying: isActive && audio.isPlaying,
+                          isLiked: libState.isLiked(item.id),
+                          isAr: isAr,
+                          onToggleLike: () => ref
+                              .read(worshipLibraryControllerProvider.notifier)
+                              .toggleLike(item),
+                          onAddToPlaylist: () => showAddToWorshipPlaylistSheet(
+                            context,
+                            songs: [item],
+                          ),
+                          onPlayNext: () => ref
+                              .read(audioDockControllerProvider.notifier)
+                              .playNextInQueue(item),
+                          onAddToQueue: () => ref
+                              .read(audioDockControllerProvider.notifier)
+                              .addToQueue(item),
+                          onPlay: ({
+                            WorshipTrackMode? mode,
+                            bool openLyrics = false,
+                          }) {
+                            ref
+                                .read(audioDockControllerProvider.notifier)
+                                .playWorshipSong(
+                                  raw,
+                                  queueContext: _songs,
+                                  initialMode: mode,
+                                );
+                            if (openLyrics) {
+                              Navigator.of(context).pop();
+                              showWorshipPlayerSheet(
+                                context,
+                                initialTab: WorshipPlayerTab.lyrics,
+                              );
+                            }
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -887,15 +2504,25 @@ class _WorshipSongTile extends StatelessWidget {
     required this.item,
     required this.isActive,
     required this.isPlaying,
+    required this.isLiked,
     required this.isAr,
     required this.onPlay,
+    this.onToggleLike,
+    this.onAddToPlaylist,
+    this.onPlayNext,
+    this.onAddToQueue,
   });
 
   final WorshipSongItem item;
   final bool isActive;
   final bool isPlaying;
+  final bool isLiked;
   final bool isAr;
   final void Function({WorshipTrackMode? mode, bool openLyrics}) onPlay;
+  final VoidCallback? onToggleLike;
+  final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onPlayNext;
+  final VoidCallback? onAddToQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -917,7 +2544,7 @@ class _WorshipSongTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: () => onPlay(),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
           child: Row(
             children: [
               SizedBox(
@@ -967,7 +2594,7 @@ class _WorshipSongTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
+                        fontSize: 14.2,
                         fontWeight: FontWeight.w800,
                         color:
                             isActive ? colors.primaryCyan : colors.foreground,
@@ -1012,16 +2639,20 @@ class _WorshipSongTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (item.hasLyrics)
+              if (onToggleLike != null)
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  tooltip: isAr ? 'فتح الكلمات' : 'Open lyrics',
+                  tooltip: isAr ? 'المفضلة' : 'Like',
                   icon: Icon(
-                    Icons.lyrics_outlined,
+                    isLiked
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
                     size: 19,
-                    color: colors.primaryCyan,
+                    color: isLiked
+                        ? const Color(0xFFEC4899)
+                        : colors.mutedForeground,
                   ),
-                  onPressed: () => onPlay(openLyrics: true),
+                  onPressed: onToggleLike,
                 ),
               PopupMenuButton<String>(
                 icon: Icon(
@@ -1039,6 +2670,12 @@ class _WorshipSongTile extends StatelessWidget {
                       onPlay(mode: WorshipTrackMode.vocals);
                     case 'lyrics':
                       onPlay(openLyrics: true);
+                    case 'play_next':
+                      onPlayNext?.call();
+                    case 'add_queue':
+                      onAddToQueue?.call();
+                    case 'add_playlist':
+                      onAddToPlaylist?.call();
                   }
                 },
                 itemBuilder: (_) => [
@@ -1082,6 +2719,41 @@ class _WorshipSongTile extends StatelessWidget {
                           const Icon(Icons.lyrics_outlined, size: 18),
                           const SizedBox(width: 10),
                           Text(isAr ? 'عرض الكلمات' : 'View Lyrics'),
+                        ],
+                      ),
+                    ),
+                  if (onPlayNext != null)
+                    PopupMenuItem(
+                      value: 'play_next',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.playlist_play_rounded, size: 18),
+                          const SizedBox(width: 10),
+                          Text(isAr ? 'تشغيل تالياً' : 'Play Next'),
+                        ],
+                      ),
+                    ),
+                  if (onAddToQueue != null)
+                    PopupMenuItem(
+                      value: 'add_queue',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.queue_music_rounded, size: 18),
+                          const SizedBox(width: 10),
+                          Text(isAr ? 'إضافة لقائمة الانتظار' : 'Add to Queue'),
+                        ],
+                      ),
+                    ),
+                  if (onAddToPlaylist != null)
+                    PopupMenuItem(
+                      value: 'add_playlist',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.playlist_add_rounded, size: 18),
+                          const SizedBox(width: 10),
+                          Text(
+                            isAr ? 'إضافة إلى قائمة تشغيل' : 'Add to Playlist',
+                          ),
                         ],
                       ),
                     ),
@@ -1150,7 +2822,8 @@ class _BookDetailsSheet extends ConsumerWidget {
         (book['cover_image'] as String?) ??
         (book['coverUrl'] as String?) ??
         '';
-    final chunkCount = book['chunk_count'] is int ? book['chunk_count'] as int : 0;
+    final chunkCount =
+        book['chunk_count'] is int ? book['chunk_count'] as int : 0;
 
     return SafeArea(
       child: Padding(
@@ -1586,13 +3259,14 @@ class _WorshipAlbumTracksSheetState
     }
   }
 
+  List<WorshipSongItem> get _parsedItems => _songs
+      .map((s) => WorshipSongItem.fromJson(s, fallbackAlbum: widget.album))
+      .toList();
+
   void _playAll({bool shuffle = false}) {
     if (_songs.isEmpty) return;
-    final items = _songs
-        .map((s) => WorshipSongItem.fromJson(s, fallbackAlbum: widget.album))
-        .toList();
     ref.read(audioDockControllerProvider.notifier).playWorshipQueue(
-          items,
+          _parsedItems,
           shuffle: shuffle,
         );
     Navigator.of(context).pop();
@@ -1604,15 +3278,10 @@ class _WorshipAlbumTracksSheetState
     final colors = context.elColors;
     final isAr = ref.watch(appStringsProvider).isAr;
     final audio = ref.watch(audioDockControllerProvider);
+    final libState = ref.watch(worshipLibraryControllerProvider);
 
-    final title = (isAr &&
-            (widget.album['title_ar'] as String?)?.isNotEmpty == true)
-        ? widget.album['title_ar'] as String
-        : ((widget.album['title'] as String?) ?? 'Album');
-    final artist = (isAr &&
-            (widget.album['artist_name_ar'] as String?)?.isNotEmpty == true)
-        ? widget.album['artist_name_ar'] as String
-        : ((widget.album['artist_name'] as String?) ?? '');
+    final title = _ExploreScreenState._albumDisplayTitle(widget.album, isAr);
+    final artist = _ExploreScreenState._albumDisplayArtist(widget.album, isAr);
     final cover = (widget.album['cover_image'] as String?) ?? '';
 
     return SizedBox(
@@ -1686,6 +3355,20 @@ class _WorshipAlbumTracksSheetState
                     ],
                   ),
                 ),
+                if (!_loading && _songs.isNotEmpty)
+                  IconButton(
+                    tooltip: isAr
+                        ? 'إضافة الألبوم إلى قائمة تشغيل'
+                        : 'Add album to playlist',
+                    icon: Icon(
+                      Icons.playlist_add_rounded,
+                      color: colors.primaryCyan,
+                    ),
+                    onPressed: () => showAddToWorshipPlaylistSheet(
+                      context,
+                      songs: _parsedItems,
+                    ),
+                  ),
               ],
             ),
             if (!_loading && _songs.isNotEmpty) ...[
@@ -1745,7 +3428,23 @@ class _WorshipAlbumTracksSheetState
                               item: item,
                               isActive: isActive,
                               isPlaying: isActive && audio.isPlaying,
+                              isLiked: libState.isLiked(item.id),
                               isAr: isAr,
+                              onToggleLike: () => ref
+                                  .read(
+                                      worshipLibraryControllerProvider.notifier)
+                                  .toggleLike(item),
+                              onAddToPlaylist: () =>
+                                  showAddToWorshipPlaylistSheet(
+                                context,
+                                songs: [item],
+                              ),
+                              onPlayNext: () => ref
+                                  .read(audioDockControllerProvider.notifier)
+                                  .playNextInQueue(item),
+                              onAddToQueue: () => ref
+                                  .read(audioDockControllerProvider.notifier)
+                                  .addToQueue(item),
                               onPlay: ({
                                 WorshipTrackMode? mode,
                                 bool openLyrics = false,

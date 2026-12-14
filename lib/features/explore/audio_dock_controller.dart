@@ -15,6 +15,7 @@ import '../../core/l10n/app_language.dart';
 import '../../core/widgets/el_media_image.dart';
 import '../auth/auth_controller.dart';
 import 'el_audio_handler.dart';
+import 'worship_library_controller.dart';
 
 /// The 3 studio listening stem modes supported by EL App Worship tracks.
 enum WorshipTrackMode {
@@ -230,6 +231,27 @@ class WorshipSongItem {
 
   bool get hasChords => chords != null && chords!.trim().isNotEmpty;
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        if (titleAr != null) 'title_ar': titleAr,
+        if (coverImage != null) 'cover_image': coverImage,
+        if (albumCover != null) 'album_cover': albumCover,
+        'song_url': songUrl,
+        if (vocalsUrl != null) 'vocals_url': vocalsUrl,
+        if (instrumentalUrl != null) 'instrumental_url': instrumentalUrl,
+        if (lyrics != null) 'lyrics': lyrics,
+        if (lyricsAr != null) 'lyrics_ar': lyricsAr,
+        if (chords != null) 'chords': chords,
+        if (durationSeconds != null) 'duration': durationSeconds,
+        if (artistId != null) 'artist_id': artistId,
+        if (artistName != null) 'artist_name': artistName,
+        if (artistNameAr != null) 'artist_name_ar': artistNameAr,
+        if (albumId != null) 'album_id': albumId,
+        if (albumTitle != null) 'album_title': albumTitle,
+        if (albumTitleAr != null) 'album_title_ar': albumTitleAr,
+      };
+
   WorshipSongItem copyWith({String? chords}) {
     return WorshipSongItem(
       id: id,
@@ -294,6 +316,9 @@ class ActiveAudioState {
     this.bufferedPosition = Duration.zero,
     this.isGeneratingChords = false,
     this.savedMusicSnapshot,
+    this.sleepTimerEndTime,
+    this.sleepAtEndOfTrack = false,
+    this.lastSpokenText,
     this.errorMessage,
   });
 
@@ -316,7 +341,12 @@ class ActiveAudioState {
   final Duration bufferedPosition;
   final bool isGeneratingChords;
   final SavedWorshipMusicSnapshot? savedMusicSnapshot;
+  final DateTime? sleepTimerEndTime;
+  final bool sleepAtEndOfTrack;
+  final String? lastSpokenText;
   final String? errorMessage;
+
+  bool get hasSleepTimer => sleepAtEndOfTrack || sleepTimerEndTime != null;
 
   bool get hasTrack => title != null && title!.isNotEmpty;
 
@@ -362,6 +392,10 @@ class ActiveAudioState {
     bool? isGeneratingChords,
     SavedWorshipMusicSnapshot? savedMusicSnapshot,
     bool clearSavedSnapshot = false,
+    DateTime? sleepTimerEndTime,
+    bool clearSleepTimer = false,
+    bool? sleepAtEndOfTrack,
+    String? lastSpokenText,
     String? errorMessage,
     bool clearError = false,
     bool clearTrack = false,
@@ -391,6 +425,13 @@ class ActiveAudioState {
       savedMusicSnapshot: clearSavedSnapshot
           ? null
           : (savedMusicSnapshot ?? this.savedMusicSnapshot),
+      sleepTimerEndTime: clearSleepTimer
+          ? null
+          : (sleepTimerEndTime ?? this.sleepTimerEndTime),
+      sleepAtEndOfTrack: clearSleepTimer
+          ? false
+          : (sleepAtEndOfTrack ?? this.sleepAtEndOfTrack),
+      lastSpokenText: lastSpokenText ?? this.lastSpokenText,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -413,6 +454,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<Duration>? _bufferedSub;
+  Timer? _sleepTimer;
   DateTime _lastPositionEmit = DateTime.fromMillisecondsSinceEpoch(0);
   Uri? _cachedDefaultArtUri;
   int _loadGeneration = 0;
@@ -420,6 +462,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
   @override
   ActiveAudioState build() {
     ref.onDispose(() {
+      _sleepTimer?.cancel();
       _playerStateSub?.cancel();
       _positionSub?.cancel();
       _durationSub?.cancel();
@@ -495,6 +538,18 @@ class AudioDockController extends Notifier<ActiveAudioState> {
 
   Future<void> _handleTrackCompleted() async {
     if (!state.hasTrack) return;
+
+    if (state.sleepAtEndOfTrack) {
+      final handler = _handler;
+      await handler?.pause();
+      await handler?.seek(Duration.zero);
+      state = state.copyWith(
+        isPlaying: false,
+        position: Duration.zero,
+        clearSleepTimer: true,
+      );
+      return;
+    }
 
     if (state.isTts) {
       final handler = _handler;
@@ -703,6 +758,12 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       clearError: true,
     );
 
+    unawaited(
+      ref
+          .read(worshipLibraryControllerProvider.notifier)
+          .recordRecentlyPlayed(song),
+    );
+
     try {
       final handler = _ensureHandler();
       final artUri = await _resolveLockscreenArtUri(cover);
@@ -762,9 +823,17 @@ class AudioDockController extends Notifier<ActiveAudioState> {
   Future<void> speakText({
     required String text,
     required String label,
+    TtsVoiceProfile? voiceOverride,
   }) async {
     final clean = text.trim();
     if (clean.isEmpty) return;
+
+    if (voiceOverride != null) {
+      await ref.read(ttsVoiceProvider.notifier).setVoice(voiceOverride);
+      if (!ref.mounted) return;
+    }
+    final TtsVoiceProfile activeVoice =
+        voiceOverride ?? ref.read(ttsVoiceProvider);
 
     // Save active worship song snapshot so the user can resume worship music afterwards
     SavedWorshipMusicSnapshot? snapshot = state.savedMusicSnapshot;
@@ -782,7 +851,8 @@ class AudioDockController extends Notifier<ActiveAudioState> {
     final gen = ++_loadGeneration;
     final lang = ref.read(appLanguageProvider);
     final isAr = lang == AppLanguage.ar;
-    final subtitle = isAr ? 'قراءة صوتية • ال أپ' : 'EL App Voice Synthesis';
+    final subtitle =
+        '${activeVoice.label(isAr)} • ${isAr ? 'ال أپ' : 'EL App'}';
 
     state = ActiveAudioState(
       title: label,
@@ -792,13 +862,18 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       isTts: true,
       playbackSpeed: state.playbackSpeed,
       savedMusicSnapshot: snapshot,
+      lastSpokenText: clean,
     );
 
     try {
       final Uint8List mp3Bytes = await ref
           .read(elAppApiClientProvider)
-          .synthesizeSpeech(text: clean, language: lang);
-      if (gen != _loadGeneration) return;
+          .synthesizeSpeech(
+            text: clean,
+            language: lang,
+            voice: activeVoice.id,
+          );
+      if (!ref.mounted || gen != _loadGeneration) return;
 
       final tempDir = await getTemporaryDirectory();
       final tempFile = File(
@@ -946,6 +1021,53 @@ class AudioDockController extends Notifier<ActiveAudioState> {
   void addToQueue(WorshipSongItem song) {
     if (state.queue.any((s) => s.id == song.id)) return;
     state = state.copyWith(queue: [...state.queue, song]);
+  }
+
+  void playNextInQueue(WorshipSongItem song) {
+    if (state.queue.isEmpty || state.currentSong == null) {
+      unawaited(playWorshipItem(song, queue: [song], index: 0));
+      return;
+    }
+    final filtered = state.queue.where((s) => s.id != song.id).toList();
+    final curIdx = filtered.indexWhere((s) => s.id == state.currentSong!.id);
+    final insertIdx = curIdx >= 0 ? curIdx + 1 : filtered.length;
+    filtered.insert(insertIdx, song);
+    state = state.copyWith(
+      queue: filtered,
+      currentIndex: curIdx >= 0 ? curIdx : state.currentIndex,
+    );
+  }
+
+  void clearUpcomingQueue() {
+    final cur = state.currentSong;
+    if (cur == null) return;
+    state = state.copyWith(queue: [cur], currentIndex: 0);
+  }
+
+  void setSleepTimer(Duration? duration, {bool endOfTrack = false}) {
+    _sleepTimer?.cancel();
+    if (endOfTrack) {
+      state = state.copyWith(
+        clearSleepTimer: true,
+      );
+      state = state.copyWith(sleepAtEndOfTrack: true);
+      return;
+    }
+    if (duration == null) {
+      state = state.copyWith(clearSleepTimer: true);
+      return;
+    }
+    final endTime = DateTime.now().add(duration);
+    state = state.copyWith(
+      sleepTimerEndTime: endTime,
+      sleepAtEndOfTrack: false,
+    );
+    _sleepTimer = Timer(duration, () async {
+      if (!ref.mounted) return;
+      await _handler?.pause();
+      if (!ref.mounted) return;
+      state = state.copyWith(isPlaying: false, clearSleepTimer: true);
+    });
   }
 
   Future<void> removeFromQueue(int index) async {

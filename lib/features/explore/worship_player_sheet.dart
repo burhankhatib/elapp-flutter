@@ -9,6 +9,7 @@ import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/el_media_image.dart';
 import '../../core/widgets/glass_widgets.dart';
 import 'audio_dock_controller.dart';
+import 'worship_library_controller.dart';
 
 enum WorshipPlayerTab { player, lyrics, chords }
 
@@ -132,6 +133,126 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => const _UpNextQueueSheet(),
+    );
+  }
+
+  void _openSleepTimerSheet(bool isAr) {
+    final colors = context.elColors;
+    final options = <(String, Duration?, bool)>[
+      (isAr ? 'إيقاف المؤقّت' : 'Off', null, false),
+      (isAr ? '15 دقيقة' : '15 minutes', const Duration(minutes: 15), false),
+      (isAr ? '30 دقيقة' : '30 minutes', const Duration(minutes: 30), false),
+      (isAr ? '45 دقيقة' : '45 minutes', const Duration(minutes: 45), false),
+      (isAr ? '60 دقيقة' : '60 minutes', const Duration(minutes: 60), false),
+      (
+        isAr ? 'عند انتهاء الترنيمة الحالية' : 'End of current track',
+        null,
+        true,
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isAr ? 'مؤقّت النوم' : 'Sleep Timer',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: colors.foreground,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final opt in options)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.bedtime_outlined,
+                    color: colors.primaryCyan,
+                  ),
+                  title: Text(
+                    opt.$1,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    ref
+                        .read(audioDockControllerProvider.notifier)
+                        .setSleepTimer(opt.$2, endOfTrack: opt.$3);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openVoicePickerSheet(ActiveAudioState audio, bool isAr) {
+    final colors = context.elColors;
+    final currentVoice = ref.read(ttsVoiceProvider);
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isAr ? 'اختر صوت القراءة' : 'Choose Reading Voice',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: colors.foreground,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final v in TtsVoiceProfile.values)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    v == currentVoice
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_off_rounded,
+                    color: v == currentVoice
+                        ? colors.primaryCyan
+                        : colors.mutedForeground,
+                  ),
+                  title: Text(
+                    v.label(isAr),
+                    style: TextStyle(
+                      fontWeight: v == currentVoice
+                          ? FontWeight.w800
+                          : FontWeight.w500,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    final text = audio.lastSpokenText;
+                    if (text != null && text.isNotEmpty) {
+                      ref.read(audioDockControllerProvider.notifier).speakText(
+                            text: text,
+                            label: audio.title ?? 'EL App',
+                            voiceOverride: v,
+                          );
+                    } else {
+                      ref.read(ttsVoiceProvider.notifier).setVoice(v);
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -325,18 +446,63 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
         ),
         const SizedBox(height: 22),
 
-        // Track Title, Artist & Album
-        BidiText(
-          title,
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 22,
-            fontWeight: FontWeight.w900,
-            color: colors.foreground,
-            height: 1.25,
-          ),
+        // Track Title, Artist, Like & Playlist Quick Actions
+        Row(
+          children: [
+            if (song != null)
+              IconButton(
+                tooltip: isAr ? 'إضافة إلى قائمة تشغيل' : 'Add to playlist',
+                icon: Icon(
+                  Icons.playlist_add_rounded,
+                  color: colors.mutedForeground,
+                ),
+                onPressed: () =>
+                    showAddToWorshipPlaylistSheet(context, songs: [song]),
+              )
+            else
+              const SizedBox(width: 40),
+            Expanded(
+              child: BidiText(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  color: colors.foreground,
+                  height: 1.25,
+                ),
+              ),
+            ),
+            if (song != null)
+              Consumer(
+                builder: (context, ref, _) {
+                  final liked = ref
+                      .watch(worshipLibraryControllerProvider)
+                      .isLiked(song.id);
+                  return IconButton(
+                    tooltip: isAr ? 'المفضلة' : 'Like song',
+                    icon: Icon(
+                      liked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: liked
+                          ? const Color(0xFFEC4899)
+                          : colors.mutedForeground,
+                    ),
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      ref
+                          .read(worshipLibraryControllerProvider.notifier)
+                          .toggleLike(song);
+                    },
+                  );
+                },
+              )
+            else
+              const SizedBox(width: 40),
+          ],
         ),
         if (artist.isNotEmpty) ...[
           const SizedBox(height: 5),
@@ -563,6 +729,27 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
               onTap: () => ref
                   .read(audioDockControllerProvider.notifier)
                   .cyclePlaybackSpeed(),
+            ),
+            if (audio.isTts)
+              StatusPill(
+                label: ref.watch(ttsVoiceProvider).label(isAr),
+                icon: Icons.record_voice_over_rounded,
+                color: colors.primaryCyan,
+                onTap: () => _openVoicePickerSheet(audio, isAr),
+              ),
+            StatusPill(
+              label: audio.sleepAtEndOfTrack
+                  ? (isAr ? 'نوم: نهاية الترنيمة' : 'Sleep: End of track')
+                  : audio.sleepTimerEndTime != null
+                      ? (isAr
+                          ? 'نوم: ${audio.sleepTimerEndTime!.difference(DateTime.now()).inMinutes + 1} د'
+                          : 'Sleep: ${audio.sleepTimerEndTime!.difference(DateTime.now()).inMinutes + 1}m')
+                      : (isAr ? 'مؤقّت النوم' : 'Sleep Timer'),
+              icon: Icons.bedtime_outlined,
+              color: audio.hasSleepTimer
+                  ? colors.primaryCyan
+                  : colors.mutedForeground,
+              onTap: () => _openSleepTimerSheet(isAr),
             ),
             if (song != null && audio.queue.length > 1)
               StatusPill(
@@ -1187,16 +1374,41 @@ class _UpNextQueueSheet extends ConsumerWidget {
               children: [
                 Icon(Icons.queue_music_rounded, color: colors.primaryCyan),
                 const SizedBox(width: 8),
-                Text(
-                  isAr
-                      ? 'قائمة التشغيل (${audio.queue.length})'
-                      : 'Up Next Queue (${audio.queue.length})',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: colors.foreground,
+                Expanded(
+                  child: Text(
+                    isAr
+                        ? 'قائمة التشغيل (${audio.queue.length})'
+                        : 'Up Next Queue (${audio.queue.length})',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: colors.foreground,
+                    ),
                   ),
                 ),
+                if (audio.queue.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () async {
+                      final created = await showCreateWorshipPlaylistDialog(
+                        context,
+                        ref,
+                        initialSongs: audio.queue,
+                      );
+                      if (created != null && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              isAr
+                                  ? 'تم حفظ القائمة باسم "${created.name}".'
+                                  : 'Saved queue as "${created.name}".',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
+                    label: Text(isAr ? 'حفظ كقائمة' : 'Save Playlist'),
+                  ),
               ],
             ),
             const SizedBox(height: 12),

@@ -17,6 +17,7 @@ import '../chat/chat_controller.dart';
 import '../explore/audio_dock_controller.dart';
 import 'bible_books_data.dart';
 import 'bible_controller.dart';
+import 'scripture_context_explorer_sheet.dart';
 
 class BibleScreen extends ConsumerStatefulWidget {
   const BibleScreen({super.key});
@@ -84,6 +85,20 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
         verseText: verse.text,
       ),
     );
+  }
+
+  void _listenFullChapter() {
+    final state = ref.read(bibleControllerProvider);
+    if (state.verses.isEmpty) return;
+    final strings = ref.read(appStringsProvider);
+    final bookTitle = state.selectedBook.displayName(strings.isAr);
+    final chapterTitle = '$bookTitle ${state.selectedChapter} (${state.version})';
+    final combinedText = state.verses.map((v) => v.text.trim()).join(' ');
+    if (combinedText.isEmpty) return;
+    ref.read(audioDockControllerProvider.notifier).speakText(
+          text: combinedText,
+          label: chapterTitle,
+        );
   }
 
   @override
@@ -211,6 +226,19 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
                               ],
                             ),
                           ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: strings.listenChapter,
+                        onPressed: bibleState.verses.isEmpty ||
+                                bibleState.isLoadingChapter
+                            ? null
+                            : _listenFullChapter,
+                        icon: Icon(
+                          Icons.headphones_rounded,
+                          size: 20,
+                          color: colors.primaryCyan,
                         ),
                       ),
                       IconButton(
@@ -454,27 +482,43 @@ class _ScriptureSearchView extends ConsumerWidget {
                                   ),
                                 ],
                                 const SizedBox(height: 10),
-                                Align(
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: TextButton.icon(
-                                    icon: const Icon(
-                                      Icons.auto_awesome_outlined,
-                                      size: 16,
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    TextButton.icon(
+                                      icon: const Icon(
+                                        Icons.explore_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(strings.contextExplorerTitle),
+                                      onPressed: () =>
+                                          showScriptureContextExplorerSheet(
+                                        context,
+                                        citation: citation,
+                                      ),
                                     ),
-                                    label: Text(strings.askAiAboutVerse),
-                                    onPressed: () {
-                                      ref
-                                          .read(activeTabProvider.notifier)
-                                          .selectTab(0);
-                                      ref
-                                          .read(chatControllerProvider.notifier)
-                                          .sendPrompt(
-                                            strings.isAr
-                                                ? 'اشرح هذا النص وسياقه التاريخي واللغوي: $citation — "$textPrimary"'
-                                                : 'Explain this passage in its linguistic and historical context: $citation — "$textPrimary"',
-                                          );
-                                    },
-                                  ),
+                                    TextButton.icon(
+                                      icon: const Icon(
+                                        Icons.auto_awesome_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(strings.askAiAboutVerse),
+                                      onPressed: () {
+                                        ref
+                                            .read(activeTabProvider.notifier)
+                                            .selectTab(0);
+                                        ref
+                                            .read(
+                                              chatControllerProvider.notifier,
+                                            )
+                                            .sendPrompt(
+                                              strings.isAr
+                                                  ? 'اشرح هذا النص وسياقه التاريخي واللغوي: $citation — "$textPrimary"'
+                                                  : 'Explain this passage in its linguistic and historical context: $citation — "$textPrimary"',
+                                            );
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -839,6 +883,27 @@ class _VerseActionSheetState extends ConsumerState<_VerseActionSheet> {
                         : 'Explain ${widget.canonicalReference} ("${widget.verseText}") in its biblical and linguistic context.',
                   );
             },
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () {
+              final refToOpen = widget.canonicalReference;
+              Navigator.of(context).pop();
+              showScriptureContextExplorerSheet(
+                context,
+                citation: refToOpen,
+              );
+            },
+            icon: Icon(
+              Icons.explore_outlined,
+              size: 18,
+              color: colors.primaryCyan,
+            ),
+            label: Text(
+              strings.isAr
+                  ? 'التفسير والأصل اليوناني والعبري'
+                  : 'Commentary & Greek/Hebrew Lexicon',
+            ),
           ),
           const SizedBox(height: 10),
           Row(

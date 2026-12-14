@@ -37,15 +37,15 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
-      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.4-clerk-live.apk
+      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.5-clerk-live.apk
       - run: flutter build appbundle --release
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.4-android-apk
-          path: build/app/outputs/flutter-apk/elapp-v1.0.4-clerk-live.apk
+          name: elapp-v1.0.5-android-apk
+          path: build/app/outputs/flutter-apk/elapp-v1.0.5-clerk-live.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.4-playstore-aab
+          name: elapp-v1.0.5-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
 
   build-ios:

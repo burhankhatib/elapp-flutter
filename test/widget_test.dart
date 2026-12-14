@@ -14,10 +14,12 @@ import 'package:elapp_flutter/features/auth/auth_controller.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_models.dart';
 import 'package:elapp_flutter/features/auth/clerk_auth_service.dart';
 import 'package:elapp_flutter/features/bible/bible_controller.dart';
+import 'package:elapp_flutter/features/bible/scripture_context_explorer_sheet.dart';
 import 'package:elapp_flutter/features/chat/biblical_characters_data.dart';
 import 'package:elapp_flutter/features/chat/chat_controller.dart';
 import 'package:elapp_flutter/features/chat/chat_models.dart';
 import 'package:elapp_flutter/features/explore/audio_dock_controller.dart';
+import 'package:elapp_flutter/features/explore/worship_library_controller.dart';
 import 'package:elapp_flutter/features/study/study_controller.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -741,6 +743,223 @@ void main() {
         container2.read(chatControllerProvider).tradition,
         TheologicalTradition.mbb,
       );
+    });
+
+    test('manages Liked Songs, custom Playlists, Recently Played, and neural TTS voice payloads', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final requestedSearchArtist = <String?>[];
+      final ttsBodies = <Map<String, dynamic>>[];
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/music/search') {
+          requestedSearchArtist.add(req.url.queryParameters['artist']);
+          return http.Response(
+            jsonEncode({'songs': [], 'artists': [], 'albums': []}),
+            200,
+          );
+        }
+        if (req.url.path == '/api/audio/speech') {
+          ttsBodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+          return http.Response.bytes(
+            const [0x49, 0x44, 0x33],
+            200,
+            headers: const {'content-type': 'audio/mpeg'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final container1 = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_music_lib'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+
+      final songA = WorshipSongItem.fromJson(const {
+        'id': 'song_alpha',
+        'title': 'How Great Thou Art',
+        'title_ar': 'ما أعظمك',
+        'artist_name': 'Better Life',
+        'song_url': 'https://cdn.elapp.ai/songs/a.mp3',
+      });
+      final songB = WorshipSongItem.fromJson(const {
+        'id': 'song_beta',
+        'title': 'Cornerstone',
+        'artist_name': 'Hillsong',
+        'song_url': 'https://cdn.elapp.ai/songs/b.mp3',
+      });
+
+      final lib = container1.read(worshipLibraryControllerProvider.notifier);
+
+      // 1. Toggle Liked Songs
+      expect(await lib.toggleLike(songA), isTrue);
+      expect(container1.read(worshipLibraryControllerProvider).isLiked('song_alpha'), isTrue);
+      expect(container1.read(worshipLibraryControllerProvider).likedSongs.length, 1);
+
+      // 2. Create custom Playlist & add tracks without duplicates
+      final created = await lib.createPlaylist(
+        name: 'Sunday Morning',
+        description: 'Acoustic worship',
+        initialSongs: [songA],
+      );
+      expect(created.name, 'Sunday Morning');
+      final added = await lib.addSongsToPlaylist(created.id, [songA, songB]);
+      expect(added, isTrue);
+      expect(
+        container1
+            .read(worshipLibraryControllerProvider)
+            .customPlaylists
+            .single
+            .songs
+            .length,
+        2,
+      );
+
+      // 3. Record Recently Played
+      await lib.recordRecentlyPlayed(songB);
+      await lib.recordRecentlyPlayed(songA);
+      expect(
+        container1
+            .read(worshipLibraryControllerProvider)
+            .recentlyPlayed
+            .map((s) => s.id)
+            .toList(),
+        ['song_alpha', 'song_beta'],
+      );
+
+      // 4. Select Neural Reading Voice & verify API payload + Artist filter query
+      await container1
+          .read(ttsVoiceProvider.notifier)
+          .setVoice(TtsVoiceProfile.nova);
+      await container1.read(elAppApiClientProvider).synthesizeSpeech(
+            text: 'سلام لكم',
+            language: AppLanguage.ar,
+            voice: container1.read(ttsVoiceProvider).id,
+          );
+      expect(ttsBodies.single['language'], 'ar');
+      expect(ttsBodies.single['voice'], 'nova');
+
+      await container1.read(elAppApiClientProvider).searchWorshipCatalog(
+            query: 'grace',
+            type: 'songs',
+            artistFilter: 'Better Life',
+          );
+      expect(requestedSearchArtist.single, 'Better Life');
+
+      container1.dispose();
+
+      // 5. Verify full persistence across app restart
+      final container2 = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_music_lib'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container2.dispose);
+
+      final restored = container2.read(worshipLibraryControllerProvider);
+      expect(restored.isLiked('song_alpha'), isTrue);
+      expect(restored.customPlaylists.single.name, 'Sunday Morning');
+      expect(restored.customPlaylists.single.songs.length, 2);
+      expect(restored.recentlyPlayed.first.id, 'song_alpha');
+      expect(container2.read(ttsVoiceProvider), TtsVoiceProfile.nova);
+    });
+
+    testWidgets('renders ScriptureContextExplorerSheet commentary and Greek/Hebrew Strong’s lexicon', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/lookup') {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'title': 'John 1:1',
+                'subtitle': 'Gospel of John',
+                'type': 'bible',
+                'versionOrCollection': 'ESV',
+                'textPrimary': 'In the beginning was the Word.',
+                'commentary': 'Prologue introducing the eternal Logos.',
+                'crossReferences': ['Genesis 1:1', 'Colossians 1:17'],
+                'characters': ['John the Apostle'],
+                'lexicon': [
+                  {
+                    'word': 'Word',
+                    'translit': 'logos',
+                    'strongs': 'G3056',
+                    'original': 'λόγος',
+                    'definition': 'Divine expression, reason, and speech.',
+                  },
+                ],
+              }),
+            ),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+            elAppApiClientProvider.overrideWith(
+              (ref) => ElAppApiClient(
+                credentialResolver: () async =>
+                    (bearerToken: null, guestId: 'guest_ctx_test'),
+                httpClient: mockHttp,
+                baseUrlOverride: 'https://elapp.ai',
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: ScriptureContextExplorerSheet(initialCitation: 'John 1:1'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      expect(find.text('Prologue introducing the eternal Logos.'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Genesis 1:1'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Ask John the Apostle'), findsOneWidget);
+      expect(find.text('Genesis 1:1'), findsOneWidget);
+
+      // Switch to Original Lexicon tab
+      await tester.tap(find.textContaining('Original Lexicon'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('G3056'), findsOneWidget);
+      expect(find.text('λόγος'), findsOneWidget);
+      expect(find.text('Divine expression, reason, and speech.'), findsOneWidget);
     });
   });
 }

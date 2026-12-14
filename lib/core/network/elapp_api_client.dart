@@ -503,6 +503,7 @@ class ElAppApiClient {
     int limit = 40,
     int offset = 0,
     String? artistId,
+    String? artistFilter,
   }) async {
     final res = await _http.get(
       _uri('/api/music/search', {
@@ -511,11 +512,37 @@ class ElAppApiClient {
         'limit': '$limit',
         'offset': '$offset',
         if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+        if (artistFilter != null && artistFilter.isNotEmpty)
+          'artist': artistFilter,
       }),
       headers: await _buildHeaders(),
     );
     final data = _decodeResponse(res);
     return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<Map<String, dynamic>> fetchWorshipPlaylists() async {
+    final res = await _http.get(
+      _uri('/api/music/playlists'),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<void> saveWorshipPlaylists({
+    List<Map<String, dynamic>>? playlists,
+    List<Map<String, dynamic>>? queue,
+  }) async {
+    final res = await _http.post(
+      _uri('/api/music/playlists'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        if (playlists != null) 'playlists': playlists,
+        if (queue != null) 'queue': queue,
+      }),
+    );
+    _decodeResponse(res);
   }
 
   Future<String> fetchOrGenerateSongChords({
@@ -562,13 +589,16 @@ class ElAppApiClient {
   Future<Uint8List> synthesizeSpeech({
     required String text,
     required AppLanguage language,
+    String voice = 'cedar',
   }) async {
     final res = await _http.post(
       _uri('/api/audio/speech'),
       headers: await _buildHeaders(jsonContent: true),
       body: jsonEncode({
         'text': text,
+        'language': language.code,
         'lang': language.code,
+        'voice': voice,
       }),
     );
 

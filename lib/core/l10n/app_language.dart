@@ -162,7 +162,71 @@ class AppStrings {
   String get saveProfile => isAr ? 'حفظ التفضيلات' : 'Save Profile';
   String get bookmarksTitle => isAr ? 'الآيات المحفوظة' : 'Saved Bookmarks';
   String get textSizeLabel => isAr ? 'حجم الخط' : 'Reading Text Size';
+
+  // Worship Music Filtering, Ordering, Liked Songs & Playlists
+  String get artistsTab => isAr ? 'المرنمون' : 'Artists';
+  String get myMusicTab => isAr ? 'مكتبتي' : 'My Music';
+  String get likedSongsTitle => isAr ? 'الترانيم المفضلة' : 'Liked Songs';
+  String get recentlyPlayedTitle => isAr ? 'استمعت إليها مؤخراً' : 'Recently Played';
+  String get playlistsTitle => isAr ? 'قوائم التشغيل' : 'Playlists';
+  String get newPlaylist => isAr ? 'قائمة جديدة' : 'New Playlist';
+  String get addToPlaylist => isAr ? 'إضافة إلى قائمة تشغيل' : 'Add to Playlist';
+  String get sortAndOrder => isAr ? 'الترتيب' : 'Sort';
+  String get allArtists => isAr ? 'كل المرنمين' : 'All Artists';
+  String get sleepTimer => isAr ? 'مؤقّت النوم' : 'Sleep Timer';
+
+  // Context Explorer (Lexicon & Commentary) + Voice Profiles
+  String get contextExplorerTitle =>
+      isAr ? 'مستكشف السياق والمعجم' : 'Context & Lexicon Explorer';
+  String get commentaryTab => isAr ? 'النص والتفسير' : 'Verse & Commentary';
+  String get lexiconTab => isAr ? 'المعجم اليوناني/العبراني' : 'Original Lexicon';
+  String get listenChapter => isAr ? 'استماع للفصل' : 'Listen Chapter';
+  String get ttsVoiceLabel => isAr ? 'صوت القراءة' : 'Reading Voice';
 }
+
+/// Neural Edge-TTS reading voice profiles matching `EDGE_TTS_VOICE_PROFILES` on `elapp.ai`.
+enum TtsVoiceProfile {
+  cedar('cedar', 'Hamed / Andrew', 'حامد (وقور وطبيعي)'),
+  nova('nova', 'Zariyah / Ava', 'زارية (دافئ وواضح)'),
+  onyx('onyx', 'Shakir / Brian', 'شاكر (عميق وهادئ)'),
+  shimmer('shimmer', 'Salma / Emma', 'سلمى (سردي وناعم)'),
+  echo('echo', 'Taim / Ryan', 'تيم (أكاديمي متزن)'),
+  sage('sage', 'Amany / Sonia', 'أماني (رصين وواضح)');
+
+  const TtsVoiceProfile(this.id, this.labelEn, this.labelAr);
+
+  final String id;
+  final String labelEn;
+  final String labelAr;
+
+  String label(bool isAr) => isAr ? labelAr : labelEn;
+
+  static TtsVoiceProfile fromId(String? raw) {
+    for (final v in TtsVoiceProfile.values) {
+      if (v.id == raw) return v;
+    }
+    return TtsVoiceProfile.cedar;
+  }
+}
+
+class TtsVoiceNotifier extends Notifier<TtsVoiceProfile> {
+  static const _storageKey = 'elapp_tts_voice_v1';
+
+  @override
+  TtsVoiceProfile build() {
+    final prefs = ref.watch(sharedPreferencesProvider);
+    return TtsVoiceProfile.fromId(prefs.getString(_storageKey));
+  }
+
+  Future<void> setVoice(TtsVoiceProfile voice) async {
+    state = voice;
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.setString(_storageKey, voice.id);
+  }
+}
+
+final ttsVoiceProvider =
+    NotifierProvider<TtsVoiceNotifier, TtsVoiceProfile>(TtsVoiceNotifier.new);
 
 final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError('sharedPreferencesProvider must be overridden at startup');

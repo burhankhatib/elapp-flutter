@@ -13,6 +13,7 @@ import '../../core/widgets/el_media_image.dart';
 import '../../core/widgets/glass_widgets.dart';
 import '../auth/auth_controller.dart';
 import '../auth/sign_in_sheet.dart';
+import '../bible/scripture_context_explorer_sheet.dart';
 import '../explore/audio_dock_controller.dart';
 import 'biblical_characters_data.dart';
 import 'chat_controller.dart';
@@ -55,15 +56,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _showCitationLookupSheet(String citation) async {
-    final lang = ref.read(appLanguageProvider);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => _CitationLookupSheet(
-        citation: citation,
-        language: lang,
-      ),
+    await showScriptureContextExplorerSheet(
+      context,
+      citation: citation,
     );
   }
 
@@ -2106,119 +2101,3 @@ class _HistoryDrawer extends ConsumerWidget {
   }
 }
 
-class _CitationLookupSheet extends ConsumerStatefulWidget {
-  const _CitationLookupSheet({
-    required this.citation,
-    required this.language,
-  });
-
-  final String citation;
-  final AppLanguage language;
-
-  @override
-  ConsumerState<_CitationLookupSheet> createState() =>
-      _CitationLookupSheetState();
-}
-
-class _CitationLookupSheetState extends ConsumerState<_CitationLookupSheet> {
-  Map<String, dynamic>? _data;
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final res = await ref.read(elAppApiClientProvider).lookupCitation(
-            citation: widget.citation,
-            language: widget.language,
-          );
-      if (mounted) {
-        setState(() {
-          _data = res;
-          _loading = false;
-        });
-      }
-    } catch (err) {
-      if (mounted) {
-        setState(() {
-          _error = err.toString();
-          _loading = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.elColors;
-    final title = (_data?['title'] as String?) ?? widget.citation;
-    final subtitle = (_data?['subtitle'] as String?) ?? '';
-    final primaryText = (_data?['textPrimary'] as String?) ??
-        (_data?['text'] as String?) ??
-        '';
-    final secondaryText = (_data?['textSecondary'] as String?) ?? '';
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 16, 22, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: colors.foreground,
-            ),
-          ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              subtitle,
-              style: TextStyle(fontSize: 13, color: colors.primaryCyan),
-            ),
-          ],
-          const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
-            Text(_error!, style: TextStyle(color: colors.danger))
-          else ...[
-            BidiText(
-              primaryText.isNotEmpty
-                  ? primaryText
-                  : 'Reference: ${widget.citation}',
-              style: TextStyle(
-                fontSize: 16,
-                height: 1.65,
-                color: colors.foreground,
-              ),
-            ),
-            if (secondaryText.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Divider(color: colors.border),
-              const SizedBox(height: 8),
-              BidiText(
-                secondaryText,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  height: 1.55,
-                  color: colors.mutedForeground,
-                ),
-              ),
-            ],
-          ],
-        ],
-      ),
-    );
-  }
-}
