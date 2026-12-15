@@ -18,6 +18,7 @@ import '../explore/audio_dock_controller.dart';
 import 'biblical_characters_data.dart';
 import 'chat_controller.dart';
 import 'chat_models.dart';
+import 'chat_worship_showcase.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key});
@@ -1025,6 +1026,11 @@ class _ChatMessageTile extends ConsumerWidget {
     }
 
     final parsedRich = HtmlContentNormalizer.parseRichContent(message.content);
+    final embeddedSongIds =
+        HtmlContentNormalizer.extractWorshipSongIds(message.content);
+    final hasWorshipCards =
+        (message.worshipPayload?.hasContent ?? false) ||
+            embeddedSongIds.isNotEmpty;
     final citations = message.isStreaming
         ? const <String>[]
         : BidiUtils.extractCitations(message.content);
@@ -1098,16 +1104,30 @@ class _ChatMessageTile extends ConsumerWidget {
             ),
             const SizedBox(height: 10),
           ],
+          if (hasWorshipCards) ...[
+            ChatWorshipMusicShowcase(
+              payload: message.worshipPayload,
+              embeddedSongIds: embeddedSongIds,
+            ),
+            if (!parsedRich.isEmpty || message.isStreaming)
+              const SizedBox(height: 12),
+          ],
           if (parsedRich.isEmpty && message.isStreaming)
             Text(
-              strings.isAr ? 'يبحث في المصادر...' : 'Researching sources...',
+              hasWorshipCards
+                  ? (strings.isAr
+                      ? 'يكتب نبذة عن الترانيم...'
+                      : 'Writing music notes...')
+                  : (strings.isAr
+                      ? 'يبحث في المصادر...'
+                      : 'Researching sources...'),
               style: TextStyle(
                 fontSize: 13.5,
                 fontStyle: FontStyle.italic,
                 color: colors.mutedForeground,
               ),
             )
-          else if (hasExplicitSpeakerTurns)
+          else if (!parsedRich.isEmpty && hasExplicitSpeakerTurns)
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1149,7 +1169,7 @@ class _ChatMessageTile extends ConsumerWidget {
                 ],
               ],
             )
-          else
+          else if (!parsedRich.isEmpty)
             BidiMarkdown(
               data: message.content,
               fallbackRtl: fallbackRtl,

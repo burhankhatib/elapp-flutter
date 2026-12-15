@@ -88,6 +88,7 @@ class ElAppApiClient {
     String? bookTitle,
     String? bookId,
     required void Function(String textDelta) onDelta,
+    void Function(Map<String, dynamic> worshipOutput)? onWorshipToolOutput,
   }) async {
     final creds = await _credentialResolver();
     final request = http.Request('POST', _uri('/api/chat'));
@@ -128,9 +129,18 @@ class ElAppApiClient {
     var buffer = '';
     await for (final chunk in streamed.stream.transform(utf8.decoder)) {
       buffer += chunk;
-      buffer = SseStreamParser.drainBuffer(buffer, onDelta);
+      buffer = SseStreamParser.drainBuffer(
+        buffer,
+        onDelta,
+        onWorshipToolOutput: onWorshipToolOutput,
+      );
     }
-    SseStreamParser.drainBuffer(buffer, onDelta, flush: true);
+    SseStreamParser.drainBuffer(
+      buffer,
+      onDelta,
+      onWorshipToolOutput: onWorshipToolOutput,
+      flush: true,
+    );
     return resolvedConvId;
   }
 
@@ -478,12 +488,14 @@ class ElAppApiClient {
     String query = '',
     int limit = 100,
     String? artistId,
+    String? sort,
   }) async {
     final res = await _http.get(
       _uri('/api/music/albums', {
         'q': query,
         'limit': '$limit',
         if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+        if (sort != null && sort.isNotEmpty) 'sort': sort,
       }),
       headers: await _buildHeaders(),
     );
@@ -504,6 +516,12 @@ class ElAppApiClient {
     int offset = 0,
     String? artistId,
     String? artistFilter,
+    String? genre,
+    String? sort,
+    bool onlyInstrumental = false,
+    bool onlyVocals = false,
+    bool onlyLyrics = false,
+    bool onlyChords = false,
   }) async {
     final res = await _http.get(
       _uri('/api/music/search', {
@@ -514,6 +532,110 @@ class ElAppApiClient {
         if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
         if (artistFilter != null && artistFilter.isNotEmpty)
           'artist': artistFilter,
+        if (genre != null && genre.isNotEmpty) 'genre': genre,
+        if (sort != null && sort.isNotEmpty) 'sort': sort,
+        if (onlyInstrumental) 'instrumental': '1',
+        if (onlyVocals) 'vocals': '1',
+        if (onlyLyrics) 'lyrics': '1',
+        if (onlyChords) 'chords': '1',
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<List<Map<String, dynamic>>> fetchWorshipSongsByIds(
+    List<String> ids,
+  ) async {
+    final clean = ids.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (clean.isEmpty) return const [];
+    final res = await _http.get(
+      _uri('/api/music/songs', {'ids': clean.join(',')}),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['songs'] is List) {
+      return (data['songs'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchAutoplayRecommendations({
+    String? seedSongId,
+    String? artistId,
+    String? albumId,
+    String? genre,
+    String trackMode = 'full',
+    List<String> excludeIds = const [],
+    int limit = 14,
+  }) async {
+    final cleanExcludes = excludeIds
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .take(45)
+        .join(',');
+    final res = await _http.get(
+      _uri('/api/music/songs', {
+        'autoplay': '1',
+        'limit': '$limit',
+        'trackMode': trackMode,
+        if (seedSongId != null && seedSongId.isNotEmpty)
+          'seedSongId': seedSongId,
+        if (artistId != null && artistId.isNotEmpty) 'artistId': artistId,
+        if (albumId != null && albumId.isNotEmpty) 'albumId': albumId,
+        if (genre != null && genre.isNotEmpty) 'genre': genre,
+        if (cleanExcludes.isNotEmpty) 'excludeIds': cleanExcludes,
+      }),
+      headers: await _buildHeaders(),
+    );
+    final data = _decodeResponse(res);
+    if (data is Map<String, dynamic> && data['songs'] is List) {
+      return (data['songs'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> recordMusicAnalytics({
+    required String songId,
+    required String event,
+    int listenSeconds = 0,
+    String trackMode = 'full',
+    String source = 'explore',
+    String platform = 'mobile',
+  }) async {
+    final creds = await _credentialResolver();
+    final res = await _http.post(
+      _uri('/api/music/analytics'),
+      headers: await _buildHeaders(jsonContent: true),
+      body: jsonEncode({
+        'songId': songId,
+        'event': event,
+        'listenSeconds': listenSeconds,
+        'trackMode': trackMode,
+        'source': source,
+        'platform': platform,
+        'guestId': creds.guestId,
+      }),
+    );
+    final data = _decodeResponse(res);
+    return data is Map<String, dynamic> ? data : const {};
+  }
+
+  Future<Map<String, dynamic>> fetchMusicCharts({
+    String chart = 'all',
+    int limit = 20,
+  }) async {
+    final res = await _http.get(
+      _uri('/api/music/analytics', {
+        'chart': chart,
+        'limit': '$limit',
       }),
       headers: await _buildHeaders(),
     );

@@ -54,9 +54,32 @@ class HtmlContentNormalizer {
   const HtmlContentNormalizer._();
 
   static final RegExp _customEmbedRegex = RegExp(
-    r'\[(?:WORSHIP_SONG|WORSHIP_CATALOG|CHARACTER):[^\]]*\]',
+    r'\[(?:WORSHIP_SONG|WORSHIP_CATALOG|CHARACTER|worship-songs?):[^\]]*\]',
     caseSensitive: false,
   );
+
+  static final RegExp _worshipSongTokensRegex = RegExp(
+    r'\[worship-songs?:([a-zA-Z0-9_,-]+)\]',
+    caseSensitive: false,
+  );
+
+  /// Extracts deduplicated worship song UUIDs from `[worship-songs:id1,id2,...]`
+  /// or `[worship-song:id]` tokens embedded in saved assistant messages.
+  static List<String> extractWorshipSongIds(String raw) {
+    if (!raw.contains('[worship-song')) return const [];
+    final seen = <String>{};
+    final ordered = <String>[];
+    for (final m in _worshipSongTokensRegex.allMatches(raw)) {
+      final group = m.group(1) ?? '';
+      for (final token in group.split(',')) {
+        final clean = token.trim();
+        if (clean.isNotEmpty && seen.add(clean)) {
+          ordered.add(clean);
+        }
+      }
+    }
+    return ordered;
+  }
 
   static final RegExp _scriptOrStyleRegex = RegExp(
     r'<(script|style)\b[^>]*>[\s\S]*?</\1>',

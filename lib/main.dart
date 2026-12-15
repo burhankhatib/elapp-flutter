@@ -35,7 +35,7 @@ Future<void> main() async {
         androidNotificationIcon: 'drawable/ic_stat_elapp',
         androidShowNotificationBadge: false,
         androidNotificationOngoing: false,
-        androidStopForegroundOnPause: true,
+        androidStopForegroundOnPause: false,
         preloadArtwork: true,
       ),
     );

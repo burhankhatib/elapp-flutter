@@ -31,6 +31,8 @@ enum _BookSortOrder {
 }
 
 enum _AlbumSortOrder {
+  mostPopular,
+  mostLiked,
   featured,
   newest,
   mostTracks,
@@ -38,7 +40,19 @@ enum _AlbumSortOrder {
   titleDesc,
   artistAsc;
 
+  String? get apiSortValue => switch (this) {
+        _AlbumSortOrder.mostPopular => 'most_popular',
+        _AlbumSortOrder.mostLiked => 'most_liked',
+        _AlbumSortOrder.newest => 'newest',
+        _AlbumSortOrder.titleAsc => 'title_asc',
+        _AlbumSortOrder.artistAsc => 'artist_asc',
+        _ => null,
+      };
+
   String label(bool isAr) => switch (this) {
+        _AlbumSortOrder.mostPopular =>
+          isAr ? 'الأكثر شعبية 🔥' : 'Most Popular 🔥',
+        _AlbumSortOrder.mostLiked => isAr ? 'الأكثر إعجاباً' : 'Most Liked',
         _AlbumSortOrder.featured => isAr ? 'المقترحة' : 'Featured',
         _AlbumSortOrder.newest => isAr ? 'الأحدث إصداراً' : 'Newest Release',
         _AlbumSortOrder.mostTracks => isAr ? 'الأكثر ترانيم' : 'Most Tracks',
@@ -49,6 +63,12 @@ enum _AlbumSortOrder {
 }
 
 enum _SongSortOrder {
+  mostPopular,
+  trending,
+  mostPlayed,
+  mostLiked,
+  mostSaved,
+  newest,
   featured,
   titleAsc,
   titleDesc,
@@ -56,7 +76,28 @@ enum _SongSortOrder {
   shortest,
   longest;
 
+  String? get apiSortValue => switch (this) {
+        _SongSortOrder.mostPopular => 'most_popular',
+        _SongSortOrder.trending => 'trending',
+        _SongSortOrder.mostPlayed => 'most_played',
+        _SongSortOrder.mostLiked => 'most_liked',
+        _SongSortOrder.mostSaved => 'most_saved',
+        _SongSortOrder.newest => 'newest',
+        _SongSortOrder.titleAsc => 'title_asc',
+        _SongSortOrder.artistAsc => 'artist_asc',
+        _SongSortOrder.shortest => 'shortest',
+        _SongSortOrder.longest => 'longest',
+        _ => null,
+      };
+
   String label(bool isAr) => switch (this) {
+        _SongSortOrder.mostPopular =>
+          isAr ? 'الأكثر شعبية 🔥' : 'Most Popular 🔥',
+        _SongSortOrder.trending => isAr ? 'الرائجة الآن ⚡' : 'Trending Now ⚡',
+        _SongSortOrder.mostPlayed => isAr ? 'الأكثر استماعاً' : 'Most Played',
+        _SongSortOrder.mostLiked => isAr ? 'الأكثر إعجاباً' : 'Most Liked',
+        _SongSortOrder.mostSaved => isAr ? 'الأكثر حفظاً' : 'Most Saved',
+        _SongSortOrder.newest => isAr ? 'الأحدث' : 'Newest',
         _SongSortOrder.featured => isAr ? 'المقترحة' : 'Featured',
         _SongSortOrder.titleAsc => isAr ? 'الأبجدي (أ - ي)' : 'Title (A → Z)',
         _SongSortOrder.titleDesc => isAr ? 'الأبجدي (ي - أ)' : 'Title (Z → A)',
@@ -67,16 +108,76 @@ enum _SongSortOrder {
 }
 
 enum _ArtistSortOrder {
+  mostPopular,
   mostSongs,
   mostAlbums,
   nameAsc;
 
   String label(bool isAr) => switch (this) {
+        _ArtistSortOrder.mostPopular =>
+          isAr ? 'الأكثر شعبية 🔥' : 'Most Popular 🔥',
         _ArtistSortOrder.mostSongs => isAr ? 'الأكثر ترانيم' : 'Most Songs',
         _ArtistSortOrder.mostAlbums => isAr ? 'الأكثر ألبومات' : 'Most Albums',
         _ArtistSortOrder.nameAsc => isAr ? 'الأبجدي (أ - ي)' : 'Name (A → Z)',
       };
 }
+
+class _WorshipGenreOption {
+  const _WorshipGenreOption({
+    required this.id,
+    required this.labelAr,
+    required this.labelEn,
+  });
+
+  final String id;
+  final String labelAr;
+  final String labelEn;
+
+  String label(bool isAr) => isAr ? labelAr : labelEn;
+}
+
+const List<_WorshipGenreOption> _kWorshipGenreOptions = [
+  _WorshipGenreOption(
+    id: 'praise',
+    labelAr: 'تسبيح وحمد',
+    labelEn: 'Praise & Adoration',
+  ),
+  _WorshipGenreOption(
+    id: 'quiet_prayer',
+    labelAr: 'صلاة وتأمل',
+    labelEn: 'Prayer & Quiet',
+  ),
+  _WorshipGenreOption(
+    id: 'comfort_peace',
+    labelAr: 'تعزية وسلام',
+    labelEn: 'Comfort & Peace',
+  ),
+  _WorshipGenreOption(
+    id: 'grace_forgiveness',
+    labelAr: 'توبة ونعمة',
+    labelEn: 'Grace & Forgiveness',
+  ),
+  _WorshipGenreOption(
+    id: 'cross_redemption',
+    labelAr: 'الصليب والفداء',
+    labelEn: 'Cross & Redemption',
+  ),
+  _WorshipGenreOption(
+    id: 'psalms',
+    labelAr: 'مزامير',
+    labelEn: 'Psalms',
+  ),
+  _WorshipGenreOption(
+    id: 'resurrection',
+    labelAr: 'القيامة والنصرة',
+    labelEn: 'Resurrection',
+  ),
+  _WorshipGenreOption(
+    id: 'christmas',
+    labelAr: 'الميلاد',
+    labelEn: 'Nativity',
+  ),
+];
 
 class ExploreScreen extends ConsumerStatefulWidget {
   const ExploreScreen({super.key});
@@ -114,14 +215,15 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   bool _hasMoreSongs = false;
   bool _loadingMoreSongs = false;
   Map<String, dynamic>? _selectedArtistFilter;
+  String? _selectedGenreId;
   bool _onlyLikedSongs = false;
   bool _onlyWithLyrics = false;
   bool _onlyWithInstrumental = false;
   bool _onlyWithVocals = false;
   bool _onlyWithChords = false;
-  _AlbumSortOrder _albumSort = _AlbumSortOrder.featured;
-  _SongSortOrder _songSort = _SongSortOrder.featured;
-  _ArtistSortOrder _artistSort = _ArtistSortOrder.mostSongs;
+  _AlbumSortOrder _albumSort = _AlbumSortOrder.mostPopular;
+  _SongSortOrder _songSort = _SongSortOrder.mostPopular;
+  _ArtistSortOrder _artistSort = _ArtistSortOrder.mostPopular;
 
   bool _loading = true;
   String? _error;
@@ -154,13 +256,29 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
             .catchError((_) => const <Map<String, dynamic>>[]),
         api.fetchArticles().catchError((_) => const <Map<String, dynamic>>[]),
         api
-            .fetchWorshipAlbums(limit: 120)
+            .fetchWorshipAlbums(
+              limit: 120,
+              sort: _albumSort.apiSortValue,
+            )
             .catchError((_) => const <Map<String, dynamic>>[]),
         api
-            .searchWorshipCatalog(type: 'songs', limit: _songsPageSize)
+            .searchWorshipCatalog(
+              type: 'songs',
+              limit: _songsPageSize,
+              sort: _songSort.apiSortValue,
+              genre: _selectedGenreId,
+              onlyInstrumental: _onlyWithInstrumental,
+              onlyVocals: _onlyWithVocals,
+              onlyLyrics: _onlyWithLyrics,
+              onlyChords: _onlyWithChords,
+            )
             .catchError((_) => const <String, dynamic>{}),
         api
-            .searchWorshipCatalog(type: 'artists', limit: 100)
+            .searchWorshipCatalog(
+              type: 'artists',
+              limit: 100,
+              sort: 'most_popular',
+            )
             .catchError((_) => const <String, dynamic>{}),
       ]);
       final rawSongsPayload = results[3] as Map<String, dynamic>;
@@ -219,6 +337,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
         limit: _songsPageSize,
         offset: offset,
         artistId: artistId,
+        genre: _selectedGenreId,
+        sort: _songSort.apiSortValue,
+        onlyInstrumental: _onlyWithInstrumental,
+        onlyVocals: _onlyWithVocals,
+        onlyLyrics: _onlyWithLyrics,
+        onlyChords: _onlyWithChords,
       );
       final fetched = (catalog['songs'] is List)
           ? (catalog['songs'] as List)
@@ -282,6 +406,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
 
   bool get _hasActiveSongFilters =>
       _selectedArtistFilter != null ||
+      _selectedGenreId != null ||
       _onlyLikedSongs ||
       _onlyWithLyrics ||
       _onlyWithInstrumental ||
@@ -289,18 +414,25 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       _onlyWithChords;
 
   void _resetAllMusicFilters() {
-    final hadArtist = _selectedArtistFilter != null;
+    final needsServerRefresh = _selectedArtistFilter != null ||
+        _selectedGenreId != null ||
+        _onlyWithLyrics ||
+        _onlyWithInstrumental ||
+        _onlyWithVocals ||
+        _onlyWithChords ||
+        _songSort != _SongSortOrder.mostPopular;
     setState(() {
       _selectedArtistFilter = null;
+      _selectedGenreId = null;
       _onlyLikedSongs = false;
       _onlyWithLyrics = false;
       _onlyWithInstrumental = false;
       _onlyWithVocals = false;
       _onlyWithChords = false;
-      _songSort = _SongSortOrder.featured;
-      _albumSort = _AlbumSortOrder.featured;
+      _songSort = _SongSortOrder.mostPopular;
+      _albumSort = _AlbumSortOrder.mostPopular;
     });
-    if (hadArtist) {
+    if (needsServerRefresh) {
       _refreshSongsFromApi(loadMore: false);
     }
   }
@@ -355,6 +487,28 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     }).toList();
 
     switch (_albumSort) {
+      case _AlbumSortOrder.mostPopular:
+        list.sort((a, b) {
+          final pa = (a['popularity_score'] as num?)?.toInt() ??
+              ((a['total_likes'] as num?)?.toInt() ?? 0) * 10 +
+                  ((a['total_plays'] as num?)?.toInt() ?? 0) * 3;
+          final pb = (b['popularity_score'] as num?)?.toInt() ??
+              ((b['total_likes'] as num?)?.toInt() ?? 0) * 10 +
+                  ((b['total_plays'] as num?)?.toInt() ?? 0) * 3;
+          if (pb != pa) return pb.compareTo(pa);
+          final ca = (a['song_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['song_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
+      case _AlbumSortOrder.mostLiked:
+        list.sort((a, b) {
+          final la = (a['total_likes'] as num?)?.toInt() ?? 0;
+          final lb = (b['total_likes'] as num?)?.toInt() ?? 0;
+          if (lb != la) return lb.compareTo(la);
+          final pa = (a['total_plays'] as num?)?.toInt() ?? 0;
+          final pb = (b['total_plays'] as num?)?.toInt() ?? 0;
+          return pb.compareTo(pa);
+        });
       case _AlbumSortOrder.featured:
         break;
       case _AlbumSortOrder.newest:
@@ -392,14 +546,33 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   List<({Map<String, dynamic> raw, WorshipSongItem item})>
-      _filteredAndSortedSongs(bool isAr, WorshipLibraryState libState) {
+      _filteredAndSortedSongs(
+    bool isAr,
+    WorshipLibraryState libState,
+    Map<String, SongLiveStats> liveStats,
+  ) {
     final selectedArtistId = _selectedArtistFilter?['id']?.toString() ?? '';
+
+    int effPlays(WorshipSongItem s) => liveStats[s.id]?.playCount ?? s.playCount;
+    int effLikes(WorshipSongItem s) => liveStats[s.id]?.likeCount ?? s.likeCount;
+    int effSaves(WorshipSongItem s) => liveStats[s.id]?.saveCount ?? s.saveCount;
+    int effScore(WorshipSongItem s) {
+      final live = liveStats[s.id];
+      if (live != null) return live.popularityScore;
+      if (s.popularityScore > 0) return s.popularityScore;
+      return (s.likeCount * 10) + (s.saveCount * 8) + (s.playCount * 3);
+    }
 
     final paired = <({Map<String, dynamic> raw, WorshipSongItem item})>[];
     for (final raw in _songs) {
       final item = WorshipSongItem.fromJson(raw);
       if (selectedArtistId.isNotEmpty &&
           (item.artistId ?? '') != selectedArtistId) {
+        continue;
+      }
+      if (_selectedGenreId != null &&
+          item.genres.isNotEmpty &&
+          !item.genres.contains(_selectedGenreId)) {
         continue;
       }
       if (_onlyLikedSongs && !libState.isLiked(item.id)) continue;
@@ -411,8 +584,35 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     }
 
     switch (_songSort) {
+      case _SongSortOrder.mostPopular:
+        if (_musicQuery.isEmpty) {
+          paired.sort((a, b) => effScore(b.item).compareTo(effScore(a.item)));
+        }
+      case _SongSortOrder.trending:
+      case _SongSortOrder.newest:
       case _SongSortOrder.featured:
         break;
+      case _SongSortOrder.mostPlayed:
+        paired.sort((a, b) {
+          final diff = effPlays(b.item).compareTo(effPlays(a.item));
+          return diff != 0
+              ? diff
+              : effScore(b.item).compareTo(effScore(a.item));
+        });
+      case _SongSortOrder.mostLiked:
+        paired.sort((a, b) {
+          final diff = effLikes(b.item).compareTo(effLikes(a.item));
+          return diff != 0
+              ? diff
+              : effScore(b.item).compareTo(effScore(a.item));
+        });
+      case _SongSortOrder.mostSaved:
+        paired.sort((a, b) {
+          final diff = effSaves(b.item).compareTo(effSaves(a.item));
+          return diff != 0
+              ? diff
+              : effScore(b.item).compareTo(effScore(a.item));
+        });
       case _SongSortOrder.titleAsc:
         paired.sort(
           (a, b) => a.item
@@ -460,6 +660,19 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     }).toList();
 
     switch (_artistSort) {
+      case _ArtistSortOrder.mostPopular:
+        list.sort((a, b) {
+          final pa = (a['popularity_score'] as num?)?.toInt() ??
+              ((a['total_likes'] as num?)?.toInt() ?? 0) * 10 +
+                  ((a['total_plays'] as num?)?.toInt() ?? 0) * 3;
+          final pb = (b['popularity_score'] as num?)?.toInt() ??
+              ((b['total_likes'] as num?)?.toInt() ?? 0) * 10 +
+                  ((b['total_plays'] as num?)?.toInt() ?? 0) * 3;
+          if (pb != pa) return pb.compareTo(pa);
+          final ca = (a['song_count'] as num?)?.toInt() ?? 0;
+          final cb = (b['song_count'] as num?)?.toInt() ?? 0;
+          return cb.compareTo(ca);
+        });
       case _ArtistSortOrder.mostSongs:
         list.sort((a, b) {
           final ca = (a['song_count'] as num?)?.toInt() ?? 0;
@@ -615,98 +828,117 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final colors = context.elColors;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                isAr ? 'ترتيب العرض' : 'Sort & Order',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: colors.foreground,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (_worshipSubTab == 0)
-                for (final opt in _AlbumSortOrder.values)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      _albumSort == opt
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: _albumSort == opt
-                          ? colors.primaryCyan
-                          : colors.mutedForeground,
-                    ),
-                    title: Text(
-                      opt.label(isAr),
-                      style: TextStyle(
-                        fontWeight: _albumSort == opt
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    onTap: () {
-                      setState(() => _albumSort = opt);
-                      Navigator.of(ctx).pop();
-                    },
-                  )
-              else if (_worshipSubTab == 1)
-                for (final opt in _SongSortOrder.values)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      _songSort == opt
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: _songSort == opt
-                          ? colors.primaryCyan
-                          : colors.mutedForeground,
-                    ),
-                    title: Text(
-                      opt.label(isAr),
-                      style: TextStyle(
-                        fontWeight: _songSort == opt
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    onTap: () {
-                      setState(() => _songSort = opt);
-                      Navigator.of(ctx).pop();
-                    },
-                  )
-              else
-                for (final opt in _ArtistSortOrder.values)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(
-                      _artistSort == opt
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: _artistSort == opt
-                          ? colors.primaryCyan
-                          : colors.mutedForeground,
-                    ),
-                    title: Text(
-                      opt.label(isAr),
-                      style: TextStyle(
-                        fontWeight: _artistSort == opt
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    onTap: () {
-                      setState(() => _artistSort = opt);
-                      Navigator.of(ctx).pop();
-                    },
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isAr ? 'ترتيب العرض والشعبية' : 'Sort & Popularity Order',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: colors.foreground,
                   ),
-            ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_worshipSubTab == 0)
+                          for (final opt in _AlbumSortOrder.values)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                _albumSort == opt
+                                    ? Icons.radio_button_checked_rounded
+                                    : Icons.radio_button_off_rounded,
+                                color: _albumSort == opt
+                                    ? colors.primaryCyan
+                                    : colors.mutedForeground,
+                              ),
+                              title: Text(
+                                opt.label(isAr),
+                                style: TextStyle(
+                                  fontWeight: _albumSort == opt
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              onTap: () {
+                                setState(() => _albumSort = opt);
+                                Navigator.of(ctx).pop();
+                              },
+                            )
+                        else if (_worshipSubTab == 1)
+                          for (final opt in _SongSortOrder.values)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                _songSort == opt
+                                    ? Icons.radio_button_checked_rounded
+                                    : Icons.radio_button_off_rounded,
+                                color: _songSort == opt
+                                    ? colors.primaryCyan
+                                    : colors.mutedForeground,
+                              ),
+                              title: Text(
+                                opt.label(isAr),
+                                style: TextStyle(
+                                  fontWeight: _songSort == opt
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              onTap: () {
+                                final changed = _songSort != opt;
+                                setState(() => _songSort = opt);
+                                Navigator.of(ctx).pop();
+                                if (changed && opt.apiSortValue != null) {
+                                  _refreshSongsFromApi(loadMore: false);
+                                }
+                              },
+                            )
+                        else
+                          for (final opt in _ArtistSortOrder.values)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                _artistSort == opt
+                                    ? Icons.radio_button_checked_rounded
+                                    : Icons.radio_button_off_rounded,
+                                color: _artistSort == opt
+                                    ? colors.primaryCyan
+                                    : colors.mutedForeground,
+                              ),
+                              title: Text(
+                                opt.label(isAr),
+                                style: TextStyle(
+                                  fontWeight: _artistSort == opt
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                              onTap: () {
+                                setState(() => _artistSort = opt);
+                                Navigator.of(ctx).pop();
+                              },
+                            ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1206,8 +1438,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   Widget _buildWorshipSection(ElAppColors colors, AppStrings strings) {
     final isAr = strings.isAr;
     final libState = ref.watch(worshipLibraryControllerProvider);
+    final liveStats = ref.watch(liveSongStatsProvider);
     final filteredAlbums = _filteredAndSortedAlbums(isAr);
-    final filteredSongs = _filteredAndSortedSongs(isAr, libState);
+    final filteredSongs = _filteredAndSortedSongs(isAr, libState, liveStats);
     final filteredArtists = _filteredAndSortedArtists(isAr);
 
     final activeSortLabel = switch (_worshipSubTab) {
@@ -1336,29 +1569,40 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     visualDensity: VisualDensity.compact,
                     label: Text(isAr ? 'كلمات' : 'Lyrics'),
                     selected: _onlyWithLyrics,
-                    onSelected: (v) => setState(() => _onlyWithLyrics = v),
+                    onSelected: (v) {
+                      setState(() => _onlyWithLyrics = v);
+                      _refreshSongsFromApi(loadMore: false);
+                    },
                   ),
                   const SizedBox(width: 6),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(isAr ? 'موسيقى فقط' : 'Instrumental'),
                     selected: _onlyWithInstrumental,
-                    onSelected: (v) =>
-                        setState(() => _onlyWithInstrumental = v),
+                    onSelected: (v) {
+                      setState(() => _onlyWithInstrumental = v);
+                      _refreshSongsFromApi(loadMore: false);
+                    },
                   ),
                   const SizedBox(width: 6),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(isAr ? 'صوت فقط' : 'Vocals'),
                     selected: _onlyWithVocals,
-                    onSelected: (v) => setState(() => _onlyWithVocals = v),
+                    onSelected: (v) {
+                      setState(() => _onlyWithVocals = v);
+                      _refreshSongsFromApi(loadMore: false);
+                    },
                   ),
                   const SizedBox(width: 6),
                   FilterChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(isAr ? 'كوردات' : 'Chords'),
                     selected: _onlyWithChords,
-                    onSelected: (v) => setState(() => _onlyWithChords = v),
+                    onSelected: (v) {
+                      setState(() => _onlyWithChords = v);
+                      _refreshSongsFromApi(loadMore: false);
+                    },
                   ),
                   if (_hasActiveSongFilters) ...[
                     const SizedBox(width: 6),
@@ -1371,6 +1615,44 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     ),
                   ],
                 ],
+              ],
+            ),
+          ),
+        if (_worshipSubTab == 1)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(isAr ? 'كل الأجواء' : 'All Moods'),
+                    selected: _selectedGenreId == null,
+                    onSelected: (_) {
+                      if (_selectedGenreId == null) return;
+                      setState(() => _selectedGenreId = null);
+                      _refreshSongsFromApi(loadMore: false);
+                    },
+                  ),
+                ),
+                for (final genre in _kWorshipGenreOptions)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(genre.label(isAr)),
+                      selected: _selectedGenreId == genre.id,
+                      onSelected: (_) {
+                        setState(() {
+                          _selectedGenreId =
+                              _selectedGenreId == genre.id ? null : genre.id;
+                        });
+                        _refreshSongsFromApi(loadMore: false);
+                      },
+                    ),
+                  ),
               ],
             ),
           ),
@@ -2499,7 +2781,7 @@ class _WorshipArtistShowcaseSheetState
   }
 }
 
-class _WorshipSongTile extends StatelessWidget {
+class _WorshipSongTile extends ConsumerWidget {
   const _WorshipSongTile({
     required this.item,
     required this.isActive,
@@ -2525,8 +2807,15 @@ class _WorshipSongTile extends StatelessWidget {
   final VoidCallback? onAddToQueue;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.elColors;
+    final live = ref.watch(
+      liveSongStatsProvider.select((statsMap) => statsMap[item.id]),
+    );
+    final plays = live?.playCount ?? item.playCount;
+    final likes = live?.likeCount ?? item.likeCount;
+    final saves = live?.saveCount ?? item.saveCount;
+    final hasAnalyticsBadges = plays > 0 || likes > 0 || saves > 0;
 
     return Card(
       color: isActive
@@ -2610,7 +2899,8 @@ class _WorshipSongTile extends StatelessWidget {
                         color: colors.mutedForeground,
                       ),
                     ),
-                    if (item.hasLyrics ||
+                    if (hasAnalyticsBadges ||
+                        item.hasLyrics ||
                         item.hasInstrumental ||
                         item.hasVocals) ...[
                       const SizedBox(height: 5),
@@ -2618,6 +2908,24 @@ class _WorshipSongTile extends StatelessWidget {
                         spacing: 5,
                         runSpacing: 4,
                         children: [
+                          if (plays > 0)
+                            _MiniStemBadge(
+                              label: '▶ $plays',
+                              colors: colors,
+                              accentColor: colors.primaryCyan,
+                            ),
+                          if (likes > 0)
+                            _MiniStemBadge(
+                              label: '♥ $likes',
+                              colors: colors,
+                              accentColor: const Color(0xFFEC4899),
+                            ),
+                          if (saves > 0)
+                            _MiniStemBadge(
+                              label: '★ $saves',
+                              colors: colors,
+                              accentColor: const Color(0xFFF59E0B),
+                            ),
                           if (item.hasLyrics)
                             _MiniStemBadge(
                               label: isAr ? 'كلمات' : 'Lyrics',
@@ -2670,6 +2978,20 @@ class _WorshipSongTile extends StatelessWidget {
                       onPlay(mode: WorshipTrackMode.vocals);
                     case 'lyrics':
                       onPlay(openLyrics: true);
+                    case 'song_radio':
+                      ref
+                          .read(audioDockControllerProvider.notifier)
+                          .startSongRadio(item);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          duration: const Duration(seconds: 2),
+                          content: Text(
+                            isAr
+                                ? 'بدأ راديو الترنيمة المستمر ∞'
+                                : 'Started Continuous Song Radio ∞',
+                          ),
+                        ),
+                      );
                     case 'play_next':
                       onPlayNext?.call();
                     case 'add_queue':
@@ -2722,6 +3044,22 @@ class _WorshipSongTile extends StatelessWidget {
                         ],
                       ),
                     ),
+                  PopupMenuItem(
+                    value: 'song_radio',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.all_inclusive_rounded,
+                          size: 18,
+                          color: colors.primaryCyan,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          isAr ? 'راديو الترنيمة ∞' : 'Start Song Radio ∞',
+                        ),
+                      ],
+                    ),
+                  ),
                   if (onPlayNext != null)
                     PopupMenuItem(
                       value: 'play_next',
@@ -2771,26 +3109,35 @@ class _MiniStemBadge extends StatelessWidget {
   const _MiniStemBadge({
     required this.label,
     required this.colors,
+    this.accentColor,
   });
 
   final String label;
   final ElAppColors colors;
+  final Color? accentColor;
 
   @override
   Widget build(BuildContext context) {
+    final fg = accentColor ?? colors.mutedForeground;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
-        color: colors.surfaceLow,
+        color: accentColor != null
+            ? accentColor!.withValues(alpha: 0.11)
+            : colors.surfaceLow,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: colors.border),
+        border: Border.all(
+          color: accentColor != null
+              ? accentColor!.withValues(alpha: 0.28)
+              : colors.border,
+        ),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.w700,
-          color: colors.mutedForeground,
+          color: fg,
         ),
       ),
     );

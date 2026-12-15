@@ -4,11 +4,43 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
+/// Represents a single audio track prepared for native multi-track gapless playback
+/// inside Android `ExoPlayer` and iOS `AVQueuePlayer`.
+class QueuedAudioEntry {
+  const QueuedAudioEntry({
+    required this.mediaItem,
+    required this.urlOrFilePath,
+    this.isLocalFile = false,
+  });
+
+  final MediaItem mediaItem;
+  final String urlOrFilePath;
+  final bool isLocalFile;
+
+  AudioSource toAudioSource() {
+    if (isLocalFile) {
+      return AudioSource.file(urlOrFilePath, tag: mediaItem);
+    }
+    return AudioSource.uri(Uri.parse(urlOrFilePath), tag: mediaItem);
+  }
+}
+
 /// Native background & lockscreen media session handler bridging `just_audio`
-/// with Android `MediaSession` / foreground MediaStyle notification and iOS
-/// `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` (Spotify / Anghami UX).
-class ElAudioHandler extends BaseAudioHandler with SeekHandler {
-  ElAudioHandler({AudioPlayer? player}) : _player = player ?? AudioPlayer() {
+/// multi-track playlists with Android `MediaSession` / foreground MediaStyle
+/// notification and iOS `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`.
+///
+/// Loading the full queue into `AudioPlayer.setAudioSources(...)` ensures that
+/// track-to-track transitions happen natively inside `ExoPlayer` (Android) and
+/// `AVQueuePlayer` (iOS) with zero gap and zero dependency on waking the Dart
+/// UI isolate when the phone is locked or another app is in the foreground.
+class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
+  ElAudioHandler({AudioPlayer? player})
+      : _player = player ??
+            AudioPlayer(
+              useProxyForRequestHeaders: false,
+              useLazyPreparation: true,
+              maxSkipsOnError: 3,
+            ) {
     _bindPlayerStreams();
   }
 
@@ -17,12 +49,20 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<double>? _speedSub;
+  StreamSubscription<SequenceState>? _sequenceSub;
+  StreamSubscription<PositionDiscontinuity>? _discontinuitySub;
 
-  /// Optional external queue callbacks registered by [AudioDockController]
-  /// so hardware/lockscreen Next & Previous buttons advance the app's queue.
+  int? _lastReportedIndex;
+  bool _suppressIndexCallbacks = false;
+
+  /// External callbacks registered by [AudioDockController] so Riverpod UI state,
+  /// analytics, sleep timer, and Spotify-style Autoplay stay synchronized with
+  /// native background transitions.
   Future<void> Function()? onSkipToNextCallback;
   Future<void> Function()? onSkipToPreviousCallback;
   Future<void> Function()? onTrackCompletedCallback;
+  void Function(int newIndex)? onNativeIndexChangedCallback;
+  void Function(int? previousIndex, int? currentIndex)? onAutoAdvanceCallback;
 
   AudioPlayer get player => _player;
 
@@ -45,6 +85,42 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
       onError: (_) => _broadcastPlaybackState(),
     );
 
+    _sequenceSub = _player.sequenceStateStream.listen((seqState) {
+      final currentSource = seqState.currentSource;
+      final tag = currentSource?.tag;
+      if (tag is MediaItem) {
+        final currentMedia = mediaItem.valueOrNull;
+        if (currentMedia?.id != tag.id ||
+            currentMedia?.title != tag.title ||
+            currentMedia?.artUri != tag.artUri) {
+          final dur = _player.duration;
+          mediaItem.add(
+            dur != null && dur > Duration.zero
+                ? tag.copyWith(duration: dur)
+                : tag,
+          );
+        }
+      }
+
+      final idx = seqState.currentIndex;
+      if (!_suppressIndexCallbacks &&
+          idx != null &&
+          idx != _lastReportedIndex) {
+        _lastReportedIndex = idx;
+        onNativeIndexChangedCallback?.call(idx);
+      }
+    });
+
+    _discontinuitySub =
+        _player.positionDiscontinuityStream.listen((discontinuity) {
+      if (discontinuity.reason == PositionDiscontinuityReason.autoAdvance) {
+        onAutoAdvanceCallback?.call(
+          discontinuity.previousEvent.currentIndex,
+          discontinuity.event.currentIndex,
+        );
+      }
+    });
+
     _stateSub = _player.playerStateStream.listen((playerState) {
       _broadcastPlaybackState();
       if (playerState.processingState == ProcessingState.completed) {
@@ -56,7 +132,7 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
     });
 
     _durationSub = _player.durationStream.listen((duration) {
-      if (duration == null) return;
+      if (duration == null || duration <= Duration.zero) return;
       final current = mediaItem.valueOrNull;
       if (current != null && current.duration != duration) {
         mediaItem.add(current.copyWith(duration: duration));
@@ -79,6 +155,16 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
       ProcessingState.completed => AudioProcessingState.completed,
     };
 
+    final repeatMode = switch (_player.loopMode) {
+      LoopMode.off => AudioServiceRepeatMode.none,
+      LoopMode.one => AudioServiceRepeatMode.one,
+      LoopMode.all => AudioServiceRepeatMode.all,
+    };
+
+    final shuffleMode = _player.shuffleModeEnabled
+        ? AudioServiceShuffleMode.all
+        : AudioServiceShuffleMode.none;
+
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
@@ -93,9 +179,12 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
           MediaAction.seekBackward,
           MediaAction.skipToNext,
           MediaAction.skipToPrevious,
+          MediaAction.skipToQueueItem,
           MediaAction.play,
           MediaAction.pause,
           MediaAction.playPause,
+          MediaAction.setRepeatMode,
+          MediaAction.setShuffleMode,
           MediaAction.stop,
         },
         androidCompactActionIndices: const [0, 1, 2],
@@ -104,36 +193,56 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
+        queueIndex: _player.currentIndex,
+        repeatMode: repeatMode,
+        shuffleMode: shuffleMode,
       ),
     );
   }
 
-  /// Sets the active lockscreen/notification metadata and loads [urlOrFilePath].
-  Future<void> loadAndPlayMedia({
-    required MediaItem item,
-    required String urlOrFilePath,
-    bool isLocalFile = false,
+  /// Loads a multi-track native playlist into `ExoPlayer` / `AVQueuePlayer` so
+  /// songs advance gaplessly in the background and on the lockscreen.
+  Future<void> loadPlaylistAndPlay({
+    required List<QueuedAudioEntry> entries,
+    int initialIndex = 0,
     Duration? initialPosition,
     bool autoPlay = true,
+    LoopMode loopMode = LoopMode.off,
+    bool shuffleEnabled = false,
   }) async {
+    if (entries.isEmpty) return;
     await ensureAudioSession();
-    mediaItem.add(item);
 
-    final Duration? resolvedDuration;
-    if (isLocalFile) {
-      resolvedDuration = await _player.setFilePath(
-        urlOrFilePath,
-        initialPosition: initialPosition,
-      );
-    } else {
-      resolvedDuration = await _player.setUrl(
-        urlOrFilePath,
-        initialPosition: initialPosition,
-      );
-    }
+    final clampedIndex = initialIndex.clamp(0, entries.length - 1);
+    final items = entries.map((e) => e.mediaItem).toList();
+    final activeItem = items[clampedIndex];
 
-    if (resolvedDuration != null) {
-      mediaItem.add(item.copyWith(duration: resolvedDuration));
+    _suppressIndexCallbacks = true;
+    _lastReportedIndex = clampedIndex;
+    queue.add(items);
+    mediaItem.add(activeItem);
+
+    try {
+      await _player.setLoopMode(loopMode);
+      await _player.setShuffleModeEnabled(shuffleEnabled);
+
+      final sources = entries.map((e) => e.toAudioSource()).toList();
+      final resolvedDuration = await _player.setAudioSources(
+        sources,
+        initialIndex: clampedIndex,
+        initialPosition: initialPosition,
+        preload: true,
+      );
+
+      if (shuffleEnabled && entries.length > 1) {
+        await _player.shuffle();
+      }
+
+      if (resolvedDuration != null && resolvedDuration > Duration.zero) {
+        mediaItem.add(activeItem.copyWith(duration: resolvedDuration));
+      }
+    } finally {
+      _suppressIndexCallbacks = false;
     }
 
     if (autoPlay) {
@@ -141,6 +250,108 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
     } else {
       _broadcastPlaybackState();
     }
+  }
+
+  /// Convenience single-item loader (used for synthesized TTS read-aloud files).
+  Future<void> loadAndPlayMedia({
+    required MediaItem item,
+    required String urlOrFilePath,
+    bool isLocalFile = false,
+    Duration? initialPosition,
+    bool autoPlay = true,
+  }) async {
+    await loadPlaylistAndPlay(
+      entries: [
+        QueuedAudioEntry(
+          mediaItem: item,
+          urlOrFilePath: urlOrFilePath,
+          isLocalFile: isLocalFile,
+        ),
+      ],
+      initialIndex: 0,
+      initialPosition: initialPosition,
+      autoPlay: autoPlay,
+      loopMode: LoopMode.off,
+      shuffleEnabled: false,
+    );
+  }
+
+  /// Appends new tracks (e.g., user "Add to Queue" or Spotify-style Autoplay Radio)
+  /// directly to the live native `ExoPlayer` / `AVQueuePlayer` playlist with zero interruption.
+  Future<void> appendPlaylistEntries(List<QueuedAudioEntry> newEntries) async {
+    if (newEntries.isEmpty) return;
+    final updatedQueue = [...queue.value, ...newEntries.map((e) => e.mediaItem)];
+    queue.add(updatedQueue);
+    await _player.addAudioSources(
+      newEntries.map((e) => e.toAudioSource()).toList(),
+    );
+  }
+
+  /// Inserts a track at [index] (e.g., "Play Next") in the live native playlist.
+  Future<void> insertPlaylistEntry(int index, QueuedAudioEntry entry) async {
+    final currentQueue = [...queue.value];
+    final clamped = index.clamp(0, currentQueue.length);
+    currentQueue.insert(clamped, entry.mediaItem);
+    queue.add(currentQueue);
+    await _player.insertAudioSource(clamped, entry.toAudioSource());
+    _lastReportedIndex = _player.currentIndex;
+  }
+
+  /// Removes a track at [index] from the live native playlist.
+  Future<void> removePlaylistEntryAt(int index) async {
+    final currentQueue = [...queue.value];
+    if (index < 0 || index >= currentQueue.length) return;
+    currentQueue.removeAt(index);
+    queue.add(currentQueue);
+    if (index < _player.audioSources.length) {
+      await _player.removeAudioSourceAt(index);
+    }
+    _lastReportedIndex = _player.currentIndex;
+  }
+
+  /// Removes a range `[start, end)` of tracks from the live native playlist.
+  Future<void> removePlaylistRange(int start, int end) async {
+    final currentQueue = [...queue.value];
+    if (start < 0 || end > currentQueue.length || start >= end) return;
+    currentQueue.removeRange(start, end);
+    queue.add(currentQueue);
+    if (end <= _player.audioSources.length) {
+      await _player.removeAudioSourceRange(start, end);
+    }
+    _lastReportedIndex = _player.currentIndex;
+  }
+
+  /// Moves a track from [fromIndex] to [toIndex] inside the live native playlist.
+  Future<void> movePlaylistEntry(int fromIndex, int toIndex) async {
+    final currentQueue = [...queue.value];
+    if (fromIndex < 0 ||
+        fromIndex >= currentQueue.length ||
+        toIndex < 0 ||
+        toIndex >= currentQueue.length ||
+        fromIndex == toIndex) {
+      return;
+    }
+    final moved = currentQueue.removeAt(fromIndex);
+    currentQueue.insert(toIndex, moved);
+    queue.add(currentQueue);
+    if (fromIndex < _player.audioSources.length &&
+        toIndex < _player.audioSources.length) {
+      await _player.moveAudioSource(fromIndex, toIndex);
+    }
+    _lastReportedIndex = _player.currentIndex;
+  }
+
+  Future<void> setNativeLoopMode(LoopMode mode) async {
+    await _player.setLoopMode(mode);
+    _broadcastPlaybackState();
+  }
+
+  Future<void> setNativeShuffleEnabled(bool enabled) async {
+    await _player.setShuffleModeEnabled(enabled);
+    if (enabled && _player.audioSources.length > 1) {
+      await _player.shuffle();
+    }
+    _broadcastPlaybackState();
   }
 
   /// Updates the displayed lockscreen [MediaItem] (for example when language or stem label changes).
@@ -159,10 +370,36 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pause() => _player.pause();
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position, {int? index}) =>
+      _player.seek(position, index: index);
 
   @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
+
+  @override
+  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    final loop = switch (repeatMode) {
+      AudioServiceRepeatMode.one => LoopMode.one,
+      AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
+      AudioServiceRepeatMode.none => LoopMode.off,
+    };
+    await setNativeLoopMode(loop);
+  }
+
+  @override
+  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    final enabled = shuffleMode != AudioServiceShuffleMode.none;
+    await setNativeShuffleEnabled(enabled);
+  }
+
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (index < 0 || index >= _player.audioSources.length) return;
+    await _player.seek(Duration.zero, index: index);
+    if (!_player.playing) {
+      unawaited(_player.play());
+    }
+  }
 
   @override
   Future<void> fastForward() async {
@@ -183,6 +420,13 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> skipToNext() async {
+    if (_player.hasNext) {
+      await _player.seekToNext();
+      if (!_player.playing) {
+        unawaited(_player.play());
+      }
+      return;
+    }
     final cb = onSkipToNextCallback;
     if (cb != null) {
       await cb();
@@ -191,6 +435,17 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> skipToPrevious() async {
+    if (_player.position.inSeconds >= 3) {
+      await _player.seek(Duration.zero);
+      return;
+    }
+    if (_player.hasPrevious) {
+      await _player.seekToPrevious();
+      if (!_player.playing) {
+        unawaited(_player.play());
+      }
+      return;
+    }
     final cb = onSkipToPreviousCallback;
     if (cb != null) {
       await cb();
@@ -213,6 +468,8 @@ class ElAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> disposeHandler() async {
     await _eventSub?.cancel();
+    await _sequenceSub?.cancel();
+    await _discontinuitySub?.cancel();
     await _stateSub?.cancel();
     await _durationSub?.cancel();
     await _speedSub?.cancel();

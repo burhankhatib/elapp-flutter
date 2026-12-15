@@ -25,6 +25,8 @@ jobs:
     name: Build Android APK & Play Store AAB
     needs: analyze-and-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -37,16 +39,34 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
-      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.5-clerk-live.apk
+      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
       - run: flutter build appbundle --release
+      - name: Prepare unsigned AAB for local private Play Store Upload Key signing
+        run: |
+          cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab
+          zip -d build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.5-android-apk
-          path: build/app/outputs/flutter-apk/elapp-v1.0.5-clerk-live.apk
+          name: elapp-v1.0.6-android-apk
+          path: build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.5-playstore-aab
+          name: elapp-v1.0.6-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
+      - name: Publish GitHub Release v1.0.6
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.6
+          name: EL App Mobile v1.0.6 (Build 7)
+          body: |
+            ### EL App Mobile v1.0.6 (Build 7)
+            - **Spotify-Grade Lockscreen & Continuous Autoplay (`∞`)**: Native multi-track gapless queue (`ExoPlayer` / `AVQueuePlayer`), proactive Continuous Autoplay radio, persistent queue restoration, and Song Radio.
+            - **Playable AI Worship Music Cards in Chat**: Interactive music cards inside chat bubbles for song, artist, album, mood, and popularity chart queries.
+            - **Live Music Analytics & Popularity Discovery**: Real-time play/like/save counts synced across `taraneem` and EL App with *Most Popular*, *Trending*, *Most Played*, *Most Liked*, *Most Saved*, and 8 spiritual mood filters.
+          files: |
+            build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
+            build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab
 
   build-ios:
     name: Build iOS Device & Simulator Bundles (macOS Xcode)

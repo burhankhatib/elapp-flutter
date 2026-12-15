@@ -27,6 +27,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/releases/
+/play-store-keys/
 symbol-debug-info/
 
 # Environment & Signing Secrets (NEVER COMMIT)

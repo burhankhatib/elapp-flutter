@@ -79,6 +79,93 @@ class ActiveBookContext {
   }
 }
 
+/// Structured payload emitted by `searchWorshipMusic` tool calls in `/api/chat`,
+/// enabling native playable Worship Music cards directly inside AI chat bubbles.
+@immutable
+class ChatWorshipPayload {
+  const ChatWorshipPayload({
+    this.songs = const [],
+    this.albums = const [],
+    this.artists = const [],
+    this.requestType = 'song',
+    this.viewPreference = 'player',
+    this.trackPreference = 'full',
+    this.query = '',
+  });
+
+  factory ChatWorshipPayload.fromToolJson(Map<String, dynamic> json) {
+    List<Map<String, dynamic>> parseMapList(dynamic v) {
+      if (v is! List) return const [];
+      return v
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+
+    final parsedArtists = parseMapList(json['artists']);
+    final singleArtist = json['artist'] is Map
+        ? <Map<String, dynamic>>[Map<String, dynamic>.from(json['artist'] as Map)]
+        : const <Map<String, dynamic>>[];
+
+    return ChatWorshipPayload(
+      songs: parseMapList(json['songs']),
+      albums: parseMapList(json['albums']),
+      artists: parsedArtists.isNotEmpty ? parsedArtists : singleArtist,
+      requestType: (json['requestType'] as String?) ?? 'song',
+      viewPreference: (json['viewPreference'] as String?) ?? 'player',
+      trackPreference: (json['trackPreference'] as String?) ?? 'full',
+      query: (json['query'] as String?) ?? '',
+    );
+  }
+
+  final List<Map<String, dynamic>> songs;
+  final List<Map<String, dynamic>> albums;
+  final List<Map<String, dynamic>> artists;
+  final String requestType;
+  final String viewPreference;
+  final String trackPreference;
+  final String query;
+
+  bool get hasContent => songs.isNotEmpty || albums.isNotEmpty;
+
+  /// Merges multiple `searchWorshipMusic` tool calls within one assistant turn without duplicates.
+  ChatWorshipPayload merge(ChatWorshipPayload next) {
+    final seenSongs = <String>{};
+    final mergedSongs = <Map<String, dynamic>>[];
+    for (final s in [...songs, ...next.songs]) {
+      final id = '${s['id'] ?? ''}'.trim();
+      if (id.isNotEmpty && seenSongs.add(id)) mergedSongs.add(s);
+    }
+
+    final seenAlbums = <String>{};
+    final mergedAlbums = <Map<String, dynamic>>[];
+    for (final a in [...albums, ...next.albums]) {
+      final id = '${a['id'] ?? ''}'.trim();
+      if (id.isNotEmpty && seenAlbums.add(id)) mergedAlbums.add(a);
+    }
+
+    final seenArtists = <String>{};
+    final mergedArtists = <Map<String, dynamic>>[];
+    for (final ar in [...artists, ...next.artists]) {
+      final id = '${ar['id'] ?? ''}'.trim();
+      if (id.isNotEmpty && seenArtists.add(id)) mergedArtists.add(ar);
+    }
+
+    return ChatWorshipPayload(
+      songs: mergedSongs,
+      albums: mergedAlbums,
+      artists: mergedArtists,
+      requestType: next.requestType.isNotEmpty ? next.requestType : requestType,
+      viewPreference:
+          next.viewPreference.isNotEmpty ? next.viewPreference : viewPreference,
+      trackPreference: next.trackPreference.isNotEmpty
+          ? next.trackPreference
+          : trackPreference,
+      query: next.query.isNotEmpty ? next.query : query,
+    );
+  }
+}
+
 @immutable
 class ChatMessage {
   const ChatMessage({
@@ -88,6 +175,7 @@ class ChatMessage {
     required this.createdAt,
     this.isStreaming = false,
     this.persona,
+    this.worshipPayload,
   });
 
   final String id;
@@ -96,6 +184,7 @@ class ChatMessage {
   final DateTime createdAt;
   final bool isStreaming;
   final String? persona;
+  final ChatWorshipPayload? worshipPayload;
 
   bool get isUser => role == 'user';
 
@@ -103,6 +192,7 @@ class ChatMessage {
     String? content,
     bool? isStreaming,
     String? persona,
+    ChatWorshipPayload? worshipPayload,
   }) {
     return ChatMessage(
       id: id,
@@ -111,6 +201,7 @@ class ChatMessage {
       createdAt: createdAt,
       isStreaming: isStreaming ?? this.isStreaming,
       persona: persona ?? this.persona,
+      worshipPayload: worshipPayload ?? this.worshipPayload,
     );
   }
 

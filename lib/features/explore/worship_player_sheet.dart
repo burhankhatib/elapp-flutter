@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +10,7 @@ import '../../core/l10n/bidi_text.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/el_media_image.dart';
 import '../../core/widgets/glass_widgets.dart';
+import '../auth/auth_controller.dart';
 import 'audio_dock_controller.dart';
 import 'worship_library_controller.dart';
 
@@ -124,6 +127,12 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
             ? '— ال أپ • EL App\nhttps://elapp.ai/chat?song=${Uri.encodeComponent(song.id)}'
             : '— EL App\nhttps://elapp.ai/chat?song=${Uri.encodeComponent(song.id)}',
       );
+    unawaited(
+      ref
+          .read(elAppApiClientProvider)
+          .recordMusicAnalytics(songId: song.id, event: 'share')
+          .catchError((_) => const <String, dynamic>{}),
+    );
     SharePlus.instance.share(ShareParams(text: buf.toString()));
   }
 
@@ -520,6 +529,54 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
             ),
           ),
         ],
+        if (song != null)
+          Consumer(
+            builder: (context, ref, _) {
+              final liveStats = ref.watch(liveSongStatsProvider);
+              final plays = song.effectivePlayCount(liveStats);
+              final likes = song.effectiveLikeCount(liveStats);
+              final saves = song.effectiveSaveCount(liveStats);
+              if (plays <= 0 && likes <= 0 && saves <= 0) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 12,
+                  children: [
+                    if (plays > 0)
+                      Text(
+                        isAr ? '▶ $plays استماع' : '▶ $plays plays',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.mutedForeground,
+                        ),
+                      ),
+                    if (likes > 0)
+                      Text(
+                        isAr ? '♥ $likes إعجاب' : '♥ $likes likes',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFEC4899),
+                        ),
+                      ),
+                    if (saves > 0)
+                      Text(
+                        isAr ? '★ $saves حفظ' : '★ $saves saves',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.primaryCyan,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
 
         // 3 Studio Listening Modes (Full Song + Instrumental + Vocals)
         if (song != null) ...[
@@ -751,7 +808,46 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
                   : colors.mutedForeground,
               onTap: () => _openSleepTimerSheet(isAr),
             ),
-            if (song != null && audio.queue.length > 1)
+            if (song != null)
+              StatusPill(
+                label: isAr
+                    ? (audio.autoplayEnabled
+                        ? 'تشغيل تلقائي ∞'
+                        : 'تشغيل تلقائي متوقف')
+                    : (audio.autoplayEnabled ? 'Autoplay ∞' : 'Autoplay Off'),
+                icon: Icons.all_inclusive_rounded,
+                color: audio.autoplayEnabled
+                    ? colors.primaryCyan
+                    : colors.mutedForeground,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .toggleAutoplay();
+                },
+              ),
+            if (song != null)
+              StatusPill(
+                label: isAr ? 'راديو الترنيمة' : 'Song Radio',
+                icon: Icons.podcasts_rounded,
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .startSongRadio(song);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      duration: const Duration(seconds: 2),
+                      content: Text(
+                        isAr
+                            ? 'تم تشغيل راديو ترانيم مشابهة بدون توقف.'
+                            : 'Started continuous Song Radio mix.',
+                      ),
+                    ),
+                  );
+                },
+              ),
+            if (song != null)
               StatusPill(
                 label: isAr
                     ? 'القائمة (${audio.currentIndex + 1}/${audio.queue.length})'
@@ -1364,7 +1460,7 @@ class _UpNextQueueSheet extends ConsumerWidget {
     final audio = ref.watch(audioDockControllerProvider);
 
     return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.68,
+      height: MediaQuery.sizeOf(context).height * 0.76,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
         child: Column(
@@ -1380,12 +1476,19 @@ class _UpNextQueueSheet extends ConsumerWidget {
                         ? 'قائمة التشغيل (${audio.queue.length})'
                         : 'Up Next Queue (${audio.queue.length})',
                     style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w900,
                       color: colors.foreground,
                     ),
                   ),
                 ),
+                if (audio.queue.length > 1)
+                  TextButton(
+                    onPressed: () => ref
+                        .read(audioDockControllerProvider.notifier)
+                        .clearUpcomingQueue(),
+                    child: Text(isAr ? 'مسح التالي' : 'Clear Next'),
+                  ),
                 if (audio.queue.isNotEmpty)
                   TextButton.icon(
                     onPressed: () async {
@@ -1406,32 +1509,122 @@ class _UpNextQueueSheet extends ConsumerWidget {
                         );
                       }
                     },
-                    icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
-                    label: Text(isAr ? 'حفظ كقائمة' : 'Save Playlist'),
+                    icon: const Icon(
+                      Icons.playlist_add_check_rounded,
+                      size: 18,
+                    ),
+                    label: Text(isAr ? 'حفظ' : 'Save'),
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            // Spotify-style Autoplay Similar Content Switch Card
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: colors.surfaceLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: colors.border),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.all_inclusive_rounded,
+                    size: 20,
+                    color: audio.autoplayEnabled
+                        ? colors.primaryCyan
+                        : colors.mutedForeground,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isAr
+                              ? 'التشغيل التلقائي المتواصل (Autoplay)'
+                              : 'Continuous Autoplay',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: colors.foreground,
+                          ),
+                        ),
+                        Text(
+                          isAr
+                              ? 'متابعة تشغيل ترانيم مشابهة تلقائياً حتى على شاشة القفل'
+                              : 'Keep playing similar worship tracks even on the lock screen',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (audio.isFetchingAutoplay)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  Switch.adaptive(
+                    value: audio.autoplayEnabled,
+                    activeThumbColor: colors.primaryCyan,
+                    onChanged: (val) => ref
+                        .read(audioDockControllerProvider.notifier)
+                        .setAutoplayEnabled(val),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             Expanded(
-              child: ListView.builder(
+              child: ReorderableListView.builder(
+                buildDefaultDragHandles: false,
                 itemCount: audio.queue.length,
+                onReorderItem: (oldIndex, newIndex) {
+                  ref
+                      .read(audioDockControllerProvider.notifier)
+                      .reorderQueue(oldIndex, newIndex);
+                },
                 itemBuilder: (context, index) {
                   final item = audio.queue[index];
                   final active = index == audio.currentIndex;
                   return ListTile(
+                    key: ValueKey('q_${item.id}_$index'),
                     contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     selected: active,
                     selectedTileColor:
                         colors.primaryCyan.withValues(alpha: 0.12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    leading: ElMediaImage(
-                      imageUrl: item.rawCover,
-                      width: 44,
-                      height: 44,
-                      borderRadius: BorderRadius.circular(10),
+                    leading: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 6),
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              size: 19,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                        ElMediaImage(
+                          imageUrl: item.rawCover,
+                          width: 42,
+                          height: 42,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ],
                     ),
                     title: BidiText(
                       item.displayTitle(isAr),
@@ -1441,14 +1634,42 @@ class _UpNextQueueSheet extends ConsumerWidget {
                         fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                       ),
                     ),
-                    subtitle: BidiText(
-                      item.displayArtist(isAr),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.mutedForeground,
-                      ),
+                    subtitle: Row(
+                      children: [
+                        Flexible(
+                          child: BidiText(
+                            item.displayArtist(isAr),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                        if (item.isAutoplaySuggestion) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  colors.primaryCyan.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              isAr ? 'تلقائي ∞' : 'Radio ∞',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: colors.primaryCyan,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,

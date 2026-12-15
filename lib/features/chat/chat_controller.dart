@@ -307,6 +307,7 @@ class ChatController extends Notifier<ChatWorkspaceState> {
     );
 
     final accumulated = StringBuffer();
+    ChatWorshipPayload? accumulatedWorship;
     var dirty = false;
 
     void flushToState({bool done = false}) {
@@ -315,6 +316,7 @@ class ChatController extends Notifier<ChatWorkspaceState> {
           return m.copyWith(
             content: accumulated.toString(),
             isStreaming: !done,
+            worshipPayload: accumulatedWorship,
           );
         }
         return m;
@@ -347,6 +349,15 @@ class ChatController extends Notifier<ChatWorkspaceState> {
             onDelta: (delta) {
               accumulated.write(delta);
               dirty = true;
+            },
+            onWorshipToolOutput: (toolJson) {
+              final incoming = ChatWorshipPayload.fromToolJson(toolJson);
+              if (incoming.hasContent) {
+                accumulatedWorship = accumulatedWorship == null
+                    ? incoming
+                    : accumulatedWorship!.merge(incoming);
+                dirty = true;
+              }
             },
           );
 

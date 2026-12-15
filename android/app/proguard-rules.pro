@@ -21,9 +21,11 @@
 -dontwarn com.google.android.play.core.tasks.OnSuccessListener
 -dontwarn com.google.android.play.core.tasks.Task
 
-# AudioService & MediaSession lockscreen notification R8 rules
+# AudioService, Media3/ExoPlayer & MediaSession lockscreen notification R8 rules
 -keep class com.ryanheise.audioservice.** { *; }
 -keep class androidx.media.** { *; }
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
 
 # Google Play In-App Updates modular SDK R8 rules
 -keep class com.google.android.play.core.appupdate.** { *; }

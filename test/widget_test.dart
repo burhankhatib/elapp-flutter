@@ -18,6 +18,8 @@ import 'package:elapp_flutter/features/bible/scripture_context_explorer_sheet.da
 import 'package:elapp_flutter/features/chat/biblical_characters_data.dart';
 import 'package:elapp_flutter/features/chat/chat_controller.dart';
 import 'package:elapp_flutter/features/chat/chat_models.dart';
+import 'package:elapp_flutter/features/chat/chat_screen.dart';
+import 'package:elapp_flutter/features/chat/chat_worship_showcase.dart';
 import 'package:elapp_flutter/features/explore/audio_dock_controller.dart';
 import 'package:elapp_flutter/features/explore/worship_library_controller.dart';
 import 'package:elapp_flutter/features/study/study_controller.dart';
@@ -960,6 +962,315 @@ void main() {
       expect(find.text('G3056'), findsOneWidget);
       expect(find.text('λόγος'), findsOneWidget);
       expect(find.text('Divine expression, reason, and speech.'), findsOneWidget);
+    });
+
+    test('parses live searchWorshipMusic tool frames and strips [worship-songs:...] tokens from prose & sharing', () {
+      final toolLine =
+          'data: ${jsonEncode({
+            'type': 'tool-output-available',
+            'toolCallId': 'call_music_1',
+            'output': {
+              'found': true,
+              'requestType': 'popular_chart',
+              'trackPreference': 'instrumental',
+              'viewPreference': 'lyrics',
+              'songs': [
+                {
+                  'id': 'song_z1',
+                  'title': 'Oceans of Grace',
+                  'title_ar': 'بحور النعمة',
+                  'artist_name': 'Ziad Shehadeh',
+                  'song_url': 'https://cdn.elapp.ai/songs/z1.mp3',
+                  'instrumental_url': 'https://cdn.elapp.ai/songs/z1_inst.mp3',
+                  'play_count': 42,
+                  'like_count': 15,
+                  'save_count': 6,
+                },
+              ],
+            },
+          })}';
+
+      final parsedFrame = SseStreamParser.parseLineFrame(toolLine);
+      expect(parsedFrame.textDelta, isEmpty);
+      expect(parsedFrame.worshipToolOutput, isNotNull);
+      expect(parsedFrame.worshipToolOutput!['requestType'], 'popular_chart');
+      expect(
+        (parsedFrame.worshipToolOutput!['songs'] as List).single['id'],
+        'song_z1',
+      );
+
+      const savedHistoryContent =
+          '[worship-songs:song_z1,song_z2]\n\n<p>إليك أشهر ترانيم التعزية والسلام.</p>';
+      expect(
+        HtmlContentNormalizer.extractWorshipSongIds(savedHistoryContent),
+        ['song_z1', 'song_z2'],
+      );
+      expect(
+        HtmlContentNormalizer.toPlainText(savedHistoryContent),
+        isNot(contains('worship-songs')),
+      );
+      expect(
+        HtmlContentNormalizer.toPlainText(savedHistoryContent),
+        contains('إليك أشهر ترانيم التعزية والسلام.'),
+      );
+      final shared = HtmlContentNormalizer.buildAiShareText(
+        rawAnswer: savedHistoryContent,
+        userQuestion: 'اقترح ترانيم تعزية',
+        isArabic: true,
+      );
+      expect(shared, isNot(contains('[worship-songs')));
+      expect(shared, contains('إليك أشهر ترانيم التعزية والسلام.'));
+    });
+
+    testWidgets('streams searchWorshipMusic tool output into playable ChatWorshipMusicShowcase and hydrates saved [worship-songs:...]', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/chat' && req.method == 'POST') {
+          final sseBody = [
+            'data: ${jsonEncode({
+              'type': 'tool-output-available',
+              'toolCallId': 'tc_worship_99',
+              'output': {
+                'found': true,
+                'requestType': 'artist',
+                'trackPreference': 'full',
+                'viewPreference': 'player',
+                'artists': [
+                  {
+                    'id': 'art_better_life',
+                    'name': 'Better Life Team',
+                    'name_ar': 'فريق الحياة الأفضل',
+                    'song_count': 120,
+                    'album_count': 12,
+                  },
+                ],
+                'songs': [
+                  {
+                    'id': 'song_bl_1',
+                    'title': 'Lord You Are Good',
+                    'title_ar': 'صالح أنت يا رب',
+                    'artist_name': 'Better Life Team',
+                    'artist_name_ar': 'فريق الحياة الأفضل',
+                    'song_url': 'https://cdn.elapp.ai/songs/bl1.mp3',
+                    'instrumental_url': 'https://cdn.elapp.ai/songs/bl1_inst.mp3',
+                    'play_count': 88,
+                    'like_count': 24,
+                    'save_count': 9,
+                  },
+                ],
+              },
+            })}',
+            'data: ${jsonEncode({
+              'type': 'text-delta',
+              'delta': '<p>Here are top worship hymns by Better Life Team.</p>',
+            })}',
+            'data: [DONE]',
+            '',
+          ].join('\n');
+          return http.Response.bytes(
+            utf8.encode(sseBody),
+            200,
+            headers: const {'content-type': 'text/event-stream; charset=utf-8'},
+          );
+        }
+        if (req.url.path == '/api/music/songs') {
+          expect(req.url.queryParameters['ids'], 'hist_song_1');
+          return http.Response(
+            jsonEncode({
+              'songs': [
+                {
+                  'id': 'hist_song_1',
+                  'title': 'Abide With Me',
+                  'artist_name': 'Classic Hymns',
+                  'song_url': 'https://cdn.elapp.ai/songs/hist1.mp3',
+                  'play_count': 19,
+                  'like_count': 7,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/history') {
+          return http.Response('[]', 200);
+        }
+        return http.Response('{}', 200);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_chat_music'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container
+          .read(chatControllerProvider.notifier)
+          .sendPrompt('Play songs by Better Life Team');
+
+      final messages = container.read(chatControllerProvider).messages;
+      expect(messages.length, 2);
+      final assistantMsg = messages.last;
+      expect(assistantMsg.worshipPayload, isNotNull);
+      expect(assistantMsg.worshipPayload!.hasContent, isTrue);
+      expect(assistantMsg.worshipPayload!.songs.single['id'], 'song_bl_1');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: ChatScreen(),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(ChatWorshipMusicShowcase), findsOneWidget);
+      expect(find.text('Better Life Team'), findsWidgets);
+      expect(find.text('Lord You Are Good'), findsOneWidget);
+      expect(
+        find.textContaining('Here are top worship hymns by Better Life Team.'),
+        findsOneWidget,
+      );
+
+      // Also verify historical [worship-songs:hist_song_1] hydration
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: ChatWorshipMusicShowcase(
+                embeddedSongIds: ['hist_song_1'],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Abide With Me'), findsOneWidget);
+    });
+
+    test('tracks live play/like/save popularity analytics and restores persistent Spotify autoplay queue session', () async {
+      final savedSessionJson = jsonEncode({
+        'queue': [
+          {
+            'id': 'q_song_1',
+            'title': 'Psalm 23',
+            'title_ar': 'الرب راعي',
+            'artist_name': 'Fairouz Worship',
+            'song_url': 'https://cdn.elapp.ai/songs/q1.mp3',
+            'instrumental_url': 'https://cdn.elapp.ai/songs/q1_inst.mp3',
+            'duration': 245,
+            'play_count': 10,
+            'like_count': 4,
+            'save_count': 2,
+          },
+          {
+            'id': 'q_song_2',
+            'title': 'Peace Like a River',
+            'artist_name': 'Better Life',
+            'song_url': 'https://cdn.elapp.ai/songs/q2.mp3',
+            'duration': 210,
+          },
+        ],
+        'currentIndex': 1,
+        'trackMode': 'full',
+        'repeatMode': 'all',
+        'isShuffled': false,
+      });
+
+      SharedPreferences.setMockInitialValues({
+        'elapp_worship_autoplay_v1': true,
+        'elapp_saved_worship_queue_session_v1': savedSessionJson,
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      final analyticsEvents = <Map<String, dynamic>>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.path == '/api/music/analytics' && req.method == 'POST') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          analyticsEvents.add(body);
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'stats': {
+                'playCount': 10,
+                'likeCount': body['event'] == 'like' ? 5 : 4,
+                'saveCount': body['event'] == 'save' ? 3 : 2,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          secureKeyStoreProvider.overrideWithValue(InMemorySecureKeyStore()),
+          elAppApiClientProvider.overrideWith(
+            (ref) => ElAppApiClient(
+              credentialResolver: () async =>
+                  (bearerToken: null, guestId: 'guest_analytics_test'),
+              httpClient: mockHttp,
+              baseUrlOverride: 'https://elapp.ai',
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1. Verify persistent multi-track queue & autoplay restoration on startup
+      final restoredAudio = container.read(audioDockControllerProvider);
+      expect(restoredAudio.autoplayEnabled, isTrue);
+      expect(restoredAudio.queue.length, 2);
+      expect(restoredAudio.currentIndex, 1);
+      expect(restoredAudio.currentSong?.id, 'q_song_2');
+      expect(restoredAudio.repeatMode, AudioRepeatMode.all);
+
+      // Toggle Continuous Autoplay off and verify persistence to SharedPreferences
+      container.read(audioDockControllerProvider.notifier).toggleAutoplay();
+      expect(container.read(audioDockControllerProvider).autoplayEnabled, isFalse);
+      expect(prefs.getBool('elapp_worship_autoplay_v1'), isFalse);
+
+      // 2. Verify live optimistic + server analytics sync on Like & Playlist Save
+      final trackedSong = restoredAudio.queue.first;
+      final lib = container.read(worshipLibraryControllerProvider.notifier);
+
+      await lib.toggleLike(trackedSong);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final afterLike = container.read(liveSongStatsProvider)['q_song_1'];
+      expect(afterLike, isNotNull);
+      expect(afterLike!.likeCount, 5);
+
+      final pl = await lib.createPlaylist(
+        name: 'Evening Prayer',
+        initialSongs: [trackedSong],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final afterSave = container.read(liveSongStatsProvider)['q_song_1'];
+      expect(afterSave!.saveCount, 3);
+      expect(afterSave.popularityScore, (5 * 10) + (3 * 8) + (10 * 3));
+
+      await lib.removeSongFromPlaylist(pl.id, trackedSong.id);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(
+        analyticsEvents.map((e) => e['event']).toList(),
+        containsAll(['like', 'save', 'unsave']),
+      );
     });
   });
 }

@@ -13,11 +13,11 @@ class AppConfig {
   static const String bundleId = 'ai.elapp.app';
   static const String appVersion = String.fromEnvironment(
     'FLUTTER_BUILD_NAME',
-    defaultValue: '1.0.5',
+    defaultValue: '1.0.6',
   );
   static const int appBuildNumber = int.fromEnvironment(
     'FLUTTER_BUILD_NUMBER',
-    defaultValue: 6,
+    defaultValue: 7,
   );
   static String get appVersionLabel => 'v$appVersion (Build $appBuildNumber)';
   static const String deepLinkScheme = 'elapp';

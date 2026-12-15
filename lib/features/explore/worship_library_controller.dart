@@ -318,6 +318,33 @@ class WorshipLibraryController extends Notifier<WorshipLibraryState> {
       ...others,
     ];
     await _persistPlaylistsAndCloud(updated);
+
+    ref.read(liveSongStatsProvider.notifier).applyOptimisticDelta(
+          song,
+          likeDelta: nowLiked ? 1 : -1,
+        );
+    unawaited(
+      ref
+          .read(elAppApiClientProvider)
+          .recordMusicAnalytics(
+            songId: song.id,
+            event: nowLiked ? 'like' : 'unlike',
+          )
+          .then((res) {
+            if (!ref.mounted) return;
+            final stats = res['stats'];
+            if (stats is Map) {
+              ref.read(liveSongStatsProvider.notifier).setServerStats(
+                    song.id,
+                    playCount: (stats['play_count'] as num?)?.toInt(),
+                    likeCount: (stats['like_count'] as num?)?.toInt(),
+                    saveCount: (stats['save_count'] as num?)?.toInt(),
+                  );
+            }
+          })
+          .catchError((_) {}),
+    );
+
     return nowLiked;
   }
 
@@ -346,6 +373,17 @@ class WorshipLibraryController extends Notifier<WorshipLibraryState> {
       ...customs,
     ];
     await _persistPlaylistsAndCloud(next);
+    for (final s in initialSongs.take(15)) {
+      ref
+          .read(liveSongStatsProvider.notifier)
+          .applyOptimisticDelta(s, saveDelta: 1);
+      unawaited(
+        ref
+            .read(elAppApiClientProvider)
+            .recordMusicAnalytics(songId: s.id, event: 'save')
+            .catchError((_) => const <String, dynamic>{}),
+      );
+    }
     return created;
   }
 
@@ -376,6 +414,7 @@ class WorshipLibraryController extends Notifier<WorshipLibraryState> {
     List<WorshipSongItem> songsToAdd,
   ) async {
     var addedAny = false;
+    final newlySaved = <WorshipSongItem>[];
     final next = state.playlists.map((p) {
       if (p.id != playlistId) return p;
       final existingIds = p.songs.map((s) => s.id).toSet();
@@ -383,23 +422,50 @@ class WorshipLibraryController extends Notifier<WorshipLibraryState> {
           songsToAdd.where((s) => existingIds.add(s.id)).toList();
       if (incoming.isEmpty) return p;
       addedAny = true;
+      newlySaved.addAll(incoming);
       return p.copyWith(songs: [...p.songs, ...incoming]);
     }).toList();
 
     if (addedAny) {
       await _persistPlaylistsAndCloud(next);
+      for (final s in newlySaved.take(15)) {
+        ref
+            .read(liveSongStatsProvider.notifier)
+            .applyOptimisticDelta(s, saveDelta: 1);
+        unawaited(
+          ref
+              .read(elAppApiClientProvider)
+              .recordMusicAnalytics(songId: s.id, event: 'save')
+              .catchError((_) => const <String, dynamic>{}),
+        );
+      }
     }
     return addedAny;
   }
 
   Future<void> removeSongFromPlaylist(String playlistId, String songId) async {
+    WorshipSongItem? removedItem;
     final next = state.playlists.map((p) {
       if (p.id != playlistId) return p;
+      for (final s in p.songs) {
+        if (s.id == songId) removedItem = s;
+      }
       return p.copyWith(
         songs: p.songs.where((s) => s.id != songId).toList(),
       );
     }).toList();
     await _persistPlaylistsAndCloud(next);
+    if (removedItem != null) {
+      ref
+          .read(liveSongStatsProvider.notifier)
+          .applyOptimisticDelta(removedItem!, saveDelta: -1);
+      unawaited(
+        ref
+            .read(elAppApiClientProvider)
+            .recordMusicAnalytics(songId: songId, event: 'unsave')
+            .catchError((_) => const <String, dynamic>{}),
+      );
+    }
   }
 
   Future<void> recordRecentlyPlayed(WorshipSongItem song) async {
