@@ -120,6 +120,22 @@ jobs:
           name: elapp-v${{ steps.meta.outputs.version }}-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
 
+      - name: Prepare GitHub Release assets list
+        run: |
+          mkdir -p release_assets
+          cp "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk" release_assets/
+          if [ -f "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" ]; then
+            cp "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" release_assets/
+          fi
+
+      - name: Publish GitHub Release v${{ steps.meta.outputs.version }}
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: EL App Mobile v${{ steps.meta.outputs.version }} (Build ${{ steps.meta.outputs.build }})
+          files: release_assets/*
+
       # 2. Automatically upload the privately-signed .aab directly to Google Play Console!
       #    Defaults to 'beta' (Google Play API's track ID for "Open testing"), overridable via
       #    GOOGLE_PLAY_TRACK variable or workflow_dispatch input.
@@ -138,24 +154,8 @@ jobs:
             echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret not set yet; skipping direct Google Play Console upload."
             exit 0
           fi
-          python3 -m pip install --quiet google-api-python-client google-auth
+          python3 -m pip install --quiet google-api-python-client google-auth google-auth-httplib2 httplib2
           python3 scripts/upload_to_play_store.py
-
-      - name: Prepare GitHub Release assets list
-        run: |
-          mkdir -p release_assets
-          cp "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk" release_assets/
-          if [ -f "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" ]; then
-            cp "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" release_assets/
-          fi
-
-      - name: Publish GitHub Release v${{ steps.meta.outputs.version }}
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.meta.outputs.version }}
-          name: EL App Mobile v${{ steps.meta.outputs.version }} (Build ${{ steps.meta.outputs.build }})
-          files: release_assets/*
 
   build-ios:
     name: Build iOS Device & Simulator Bundles (macOS Xcode)

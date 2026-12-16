@@ -17,9 +17,12 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 
+import google_auth_httplib2
+import httplib2
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -27,6 +30,8 @@ from googleapiclient.http import MediaFileUpload
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
 MAX_RELEASE_NOTES_LEN = 495
+HTTP_TIMEOUT_SECONDS = 600
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 
 
 def _truncate_notes(text: str) -> str:
@@ -103,11 +108,15 @@ def main() -> int:
         )
         return 1
 
+    socket.setdefaulttimeout(HTTP_TIMEOUT_SECONDS)
     credentials = service_account.Credentials.from_service_account_info(
         sa_info, scopes=SCOPES
     )
+    authed_http = google_auth_httplib2.AuthorizedHttp(
+        credentials, http=httplib2.Http(timeout=HTTP_TIMEOUT_SECONDS)
+    )
     service = build(
-        "androidpublisher", "v3", credentials=credentials, cache_discovery=False
+        "androidpublisher", "v3", http=authed_http, cache_discovery=False
     )
 
     print(
@@ -115,7 +124,9 @@ def main() -> int:
     )
 
     try:
-        edit = service.edits().insert(body={}, packageName=package_name).execute()
+        edit = service.edits().insert(body={}, packageName=package_name).execute(
+            num_retries=3
+        )
         edit_id = edit["id"]
     except HttpError as err:
         details = _extract_error_text(err)
@@ -135,14 +146,19 @@ def main() -> int:
         media = MediaFileUpload(
             str(aab_path),
             mimetype="application/octet-stream",
+            chunksize=UPLOAD_CHUNK_BYTES,
             resumable=True,
         )
-        bundle_resp = (
+        upload_req = (
             service.edits()
             .bundles()
             .upload(packageName=package_name, editId=edit_id, media_body=media)
-            .execute()
         )
+        bundle_resp = None
+        while bundle_resp is None:
+            status, bundle_resp = upload_req.next_chunk(num_retries=3)
+            if status:
+                print(f"   Upload progress: {int(status.progress() * 100)}%")
         version_code = bundle_resp["versionCode"]
         print(f"✅ Uploaded AAB bundle with versionCode={version_code}")
     except HttpError as err:
