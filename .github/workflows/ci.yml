@@ -1,4 +1,4 @@
-name: EL App Flutter CI & Artifacts
+name: EL App Flutter CI, GitHub Release & Google Play Deploy
 
 on:
   push:
@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      play_track:
+        description: 'Google Play Console track (internal, alpha, beta, production)'
+        required: false
+        default: ''
 
 jobs:
   analyze-and-test:
@@ -22,50 +27,125 @@ jobs:
       - run: flutter test
 
   build-android:
-    name: Build Android APK & Play Store AAB
+    name: Build Android APK, Play Store AAB & Direct Play Console Upload
     needs: analyze-and-test
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Extract app version & build number from pubspec.yaml
+        id: meta
+        run: |
+          RAW_VER=$(grep -E '^version:\s*' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')
+          APP_VERSION="${RAW_VER%%+*}"
+          APP_BUILD="${RAW_VER#*+}"
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${APP_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "Detected EL App v${APP_VERSION} (Build ${APP_BUILD})"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
       - run: flutter pub get
-      - run: flutter build apk --release
-      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
-      - run: flutter build appbundle --release
-      - name: Prepare unsigned AAB for local private Play Store Upload Key signing
+
+      # 1. Build direct-install Android APK first (uses deterministic preview.keystore
+      #    so existing direct-APK installs on Pixel devices update seamlessly in-place).
+      - name: Build Direct-Install Release APK
         run: |
-          cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab
-          zip -d build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk \
+             "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk"
+
+      # 2. Configure private Google Play Upload Keystore (when configured in GitHub Secrets)
+      #    before building the Play Store .aab bundle.
+      - name: Configure Private Google Play Upload Keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_B64}" ] && [ -n "${STORE_PASS}" ] && [ -n "${KEY_ALIAS}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/elapp-upload-keystore.jks"
+            printf '%s' "${KEYSTORE_B64}" | tr -d ' \n\r\t' | base64 -d > "${KEYSTORE_PATH}"
+            export KEYSTORE_PATH
+            python3 -c 'import os; sp=os.environ["STORE_PASS"]; kp=os.environ.get("KEY_PASS") or sp; ka=os.environ["KEY_ALIAS"]; sf=os.environ["KEYSTORE_PATH"]; esc=lambda v: v.replace("\\","\\\\"); open("android/key.properties","w").write(f"storePassword={esc(sp)}\nkeyPassword={esc(kp)}\nkeyAlias={esc(ka)}\nstoreFile={esc(sf)}\n")'
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "✅ Private Google Play Upload Keystore configured for AAB signing."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ ANDROID_UPLOAD_KEYSTORE_BASE64 secret not set yet; building unsigned fallback AAB."
+          fi
+
+      - name: Build Google Play App Bundle (.aab)
+        run: |
+          flutter build appbundle --release
+          if [ "${{ steps.keystore.outputs.signed }}" != "true" ]; then
+            cp build/app/outputs/bundle/release/app-release.aab \
+               "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab"
+            zip -d "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" \
+              'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
+          fi
+
+      - name: Clean up temporary Upload Keystore files
+        if: always()
+        run: |
+          rm -f android/key.properties "${RUNNER_TEMP}/elapp-upload-keystore.jks"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.7-android-apk
-          path: build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
+          name: elapp-v${{ steps.meta.outputs.version }}-android-apk
+          path: build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.7-playstore-aab
+          name: elapp-v${{ steps.meta.outputs.version }}-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
-      - name: Publish GitHub Release v1.0.7
+
+      # 3. Automatically upload the privately-signed .aab directly to Google Play Console!
+      - name: Upload Signed AAB Directly to Google Play Console
+        if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_PLAY_PACKAGE_NAME: ai.elapp.app
+          GOOGLE_PLAY_TRACK: ${{ inputs.play_track || vars.GOOGLE_PLAY_TRACK || 'internal' }}
+          AAB_FILE_PATH: build/app/outputs/bundle/release/app-release.aab
+          RELEASE_NAME: "${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build }})"
+          RELEASE_NOTES_EN: ${{ vars.MOBILE_RELEASE_NOTES_EN || 'New EL App release with dedicated bottom Worship Music player, Hamburger Menu with Quick-Edit User Profile Card, and continuous background audio.' }}
+          RELEASE_NOTES_AR: ${{ vars.MOBILE_RELEASE_NOTES_AR || 'إصدار جديد لتطبيق EL App يتضمن زر الترانيم المخصص في الشريط السفلي، والقائمة الشاملة مع بطاقة التعديل السريع للملف الشخصي، وتشغيل الصوت في الخلفية.' }}
+        run: |
+          if [ -z "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON}" ]; then
+            echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret not set yet; skipping direct Google Play Console upload."
+            exit 0
+          fi
+          python3 -m pip install --quiet google-api-python-client google-auth
+          python3 scripts/upload_to_play_store.py
+
+      - name: Prepare GitHub Release assets list
+        run: |
+          mkdir -p release_assets
+          cp "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk" release_assets/
+          if [ -f "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" ]; then
+            cp "build/app/outputs/bundle/release/elapp-v${{ steps.meta.outputs.version }}-unsigned.aab" release_assets/
+          fi
+
+      - name: Publish GitHub Release v${{ steps.meta.outputs.version }}
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.7
-          name: EL App Mobile v1.0.7 (Build 8)
-          body: |
-            ### EL App Mobile v1.0.7 (Build 8)
-            - **Dedicated Worship Music Bottom Button**: One-tap Worship Music button in the bottom navigation bar with instant playback/resume, live equalizer indicator, and dedicated Worship Music Studio view.
-            - **Hamburger Menu & Quick-Edit User Profile Card**: New Hamburger menu tab featuring an interactive top User Profile Card (photo upload, 1-tap theme/language/tradition/Bible/voice chips, and full Quick Profile Editor) plus direct access to Book Library, Theological Articles, Universal Scripture Search, Comparative Theology, History, Personal RAG Files, and all `elapp.ai` website pages.
-          files: |
-            build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
-            build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: EL App Mobile v${{ steps.meta.outputs.version }} (Build ${{ steps.meta.outputs.build }})
+          files: release_assets/*
 
   build-ios:
     name: Build iOS Device & Simulator Bundles (macOS Xcode)
