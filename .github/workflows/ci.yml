@@ -57,16 +57,10 @@ jobs:
 
       - run: flutter pub get
 
-      # 1. Build direct-install Android APK first (uses deterministic preview.keystore
-      #    so existing direct-APK installs on Pixel devices update seamlessly in-place).
-      - name: Build Direct-Install Release APK
-        run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk \
-             "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk"
-
-      # 2. Configure private Google Play Upload Keystore (when configured in GitHub Secrets)
-      #    before building the Play Store .aab bundle.
+      # 1. Configure private Google Play Upload Keystore BEFORE building both the APK and AAB
+      #    so both artifacts carry the official developer Upload Key registered in Play Console
+      #    (SHA1: A6:A0:52:6E:2A:6B:E4:74:79:A0:72:6B:2A:D0:9D:E2:DF:82:27:E2), preventing
+      #    both Play Console wrong-key errors and Play Protect certificate-mismatch warnings.
       - name: Configure Private Google Play Upload Keystore
         id: keystore
         env:
@@ -80,12 +74,20 @@ jobs:
             printf '%s' "${KEYSTORE_B64}" | tr -d ' \n\r\t' | base64 -d > "${KEYSTORE_PATH}"
             export KEYSTORE_PATH
             python3 -c 'import os; sp=os.environ["STORE_PASS"]; kp=os.environ.get("KEY_PASS") or sp; ka=os.environ["KEY_ALIAS"]; sf=os.environ["KEYSTORE_PATH"]; esc=lambda v: v.replace("\\","\\\\"); open("android/key.properties","w").write(f"storePassword={esc(sp)}\nkeyPassword={esc(kp)}\nkeyAlias={esc(ka)}\nstoreFile={esc(sf)}\n")'
+            echo "Active Upload Keystore public fingerprint:"
+            keytool -list -v -keystore "${KEYSTORE_PATH}" -storepass "${STORE_PASS}" -alias "${KEY_ALIAS}" | grep -E "SHA1:|SHA256:" || true
             echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "✅ Private Google Play Upload Keystore configured for AAB signing."
+            echo "✅ Private Google Play Upload Keystore configured for both APK and AAB signing."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "ℹ️ ANDROID_UPLOAD_KEYSTORE_BASE64 secret not set yet; building unsigned fallback AAB."
+            echo "ℹ️ ANDROID_UPLOAD_KEYSTORE_BASE64 secret not set yet; falling back to preview keystore + unsigned AAB."
           fi
+
+      - name: Build Direct-Install Release APK
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk \
+             "build/app/outputs/flutter-apk/elapp-v${{ steps.meta.outputs.version }}-android.apk"
 
       - name: Build Google Play App Bundle (.aab)
         run: |
@@ -112,13 +114,15 @@ jobs:
           name: elapp-v${{ steps.meta.outputs.version }}-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
 
-      # 3. Automatically upload the privately-signed .aab directly to Google Play Console!
+      # 2. Automatically upload the privately-signed .aab directly to Google Play Console!
+      #    Defaults to 'beta' (Google Play API's track ID for "Open testing"), overridable via
+      #    GOOGLE_PLAY_TRACK variable or workflow_dispatch input.
       - name: Upload Signed AAB Directly to Google Play Console
         if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           GOOGLE_PLAY_PACKAGE_NAME: ai.elapp.app
-          GOOGLE_PLAY_TRACK: ${{ inputs.play_track || vars.GOOGLE_PLAY_TRACK || 'internal' }}
+          GOOGLE_PLAY_TRACK: ${{ inputs.play_track || vars.GOOGLE_PLAY_TRACK || 'beta' }}
           AAB_FILE_PATH: build/app/outputs/bundle/release/app-release.aab
           RELEASE_NAME: "${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build }})"
           RELEASE_NOTES_EN: ${{ vars.MOBILE_RELEASE_NOTES_EN || 'New EL App release with dedicated bottom Worship Music player, Hamburger Menu with Quick-Edit User Profile Card, and continuous background audio.' }}

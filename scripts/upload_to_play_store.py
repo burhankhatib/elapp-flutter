@@ -65,10 +65,21 @@ def main() -> int:
         os.environ.get("GOOGLE_PLAY_PACKAGE_NAME", "ai.elapp.app").strip()
         or "ai.elapp.app"
     )
-    track = (
-        os.environ.get("GOOGLE_PLAY_TRACK", "internal").strip().lower()
-        or "internal"
+    raw_track = (
+        os.environ.get("GOOGLE_PLAY_TRACK", "beta").strip().lower()
+        or "beta"
     )
+    track_aliases = {
+        "open": "beta",
+        "open_testing": "beta",
+        "open-testing": "beta",
+        "closed": "alpha",
+        "closed_testing": "alpha",
+        "closed-testing": "alpha",
+        "internal_testing": "internal",
+        "internal-testing": "internal",
+    }
+    track = track_aliases.get(raw_track, raw_track)
     release_name = os.environ.get("RELEASE_NAME", "").strip() or aab_path.stem
     notes_en = _truncate_notes(
         os.environ.get(
