@@ -30,6 +30,7 @@ jobs:
     name: Build Android APK, Play Store AAB & Direct Play Console Upload
     needs: analyze-and-test
     runs-on: ubuntu-latest
+    environment: ELAPP_KEYSTORE
     permissions:
       contents: write
     steps:
@@ -59,20 +60,25 @@ jobs:
 
       # 1. Configure private Google Play Upload Keystore BEFORE building both the APK and AAB
       #    so both artifacts carry the official developer Upload Key registered in Play Console
-      #    (SHA1: A6:A0:52:6E:2A:6B:E4:74:79:A0:72:6B:2A:D0:9D:E2:DF:82:27:E2), preventing
-      #    both Play Console wrong-key errors and Play Protect certificate-mismatch warnings.
+      #    (SHA1: A6:A0:52:6E:2A:6B:E4:74:79:A0:72:6B:2A:D0:9D:E2:DF:82:27:E2).
       - name: Configure Private Google Play Upload Keystore
         id: keystore
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 || secrets.ELAPP_KEYSTORE || secrets.ANDROID_KEYSTORE_BASE64 || secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.ELAPP_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ELAPP_KEY_ALIAS || secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ELAPP_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          HAS_PLAY_SA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' || secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON != '' || secrets.GOOGLE_PLAY_JSON != '' }}
         run: |
-          if [ -n "${KEYSTORE_B64}" ] && [ -n "${STORE_PASS}" ] && [ -n "${KEY_ALIAS}" ]; then
+          echo "Secret availability check: keystore_b64=$([ -n "${KEYSTORE_B64}" ] && echo true || echo false), store_pass=$([ -n "${STORE_PASS}" ] && echo true || echo false), key_alias_provided=$([ -n "${KEY_ALIAS}" ] && echo true || echo false), play_service_account=${HAS_PLAY_SA}"
+          if [ -n "${KEYSTORE_B64}" ] && [ -n "${STORE_PASS}" ]; then
             KEYSTORE_PATH="${RUNNER_TEMP}/elapp-upload-keystore.jks"
             printf '%s' "${KEYSTORE_B64}" | tr -d ' \n\r\t' | base64 -d > "${KEYSTORE_PATH}"
-            export KEYSTORE_PATH
+            if [ -z "${KEY_ALIAS}" ]; then
+              KEY_ALIAS=$(keytool -list -v -keystore "${KEYSTORE_PATH}" -storepass "${STORE_PASS}" | awk -F': ' '/^Alias name:/ {print $2; exit}' | tr -d '\r')
+              echo "Auto-detected keystore alias: ${KEY_ALIAS}"
+            fi
+            export KEYSTORE_PATH KEY_ALIAS
             python3 -c 'import os; sp=os.environ["STORE_PASS"]; kp=os.environ.get("KEY_PASS") or sp; ka=os.environ["KEY_ALIAS"]; sf=os.environ["KEYSTORE_PATH"]; esc=lambda v: v.replace("\\","\\\\"); open("android/key.properties","w").write(f"storePassword={esc(sp)}\nkeyPassword={esc(kp)}\nkeyAlias={esc(ka)}\nstoreFile={esc(sf)}\n")'
             echo "Active Upload Keystore public fingerprint:"
             keytool -list -v -keystore "${KEYSTORE_PATH}" -storepass "${STORE_PASS}" -alias "${KEY_ALIAS}" | grep -E "SHA1:|SHA256:" || true
@@ -80,7 +86,7 @@ jobs:
             echo "✅ Private Google Play Upload Keystore configured for both APK and AAB signing."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "ℹ️ ANDROID_UPLOAD_KEYSTORE_BASE64 secret not set yet; falling back to preview keystore + unsigned AAB."
+            echo "ℹ️ Keystore or store password secret missing; falling back to preview keystore + unsigned AAB."
           fi
 
       - name: Build Direct-Install Release APK
@@ -120,7 +126,7 @@ jobs:
       - name: Upload Signed AAB Directly to Google Play Console
         if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
         env:
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON || secrets.GOOGLE_PLAY_JSON || secrets.SERVICE_ACCOUNT_JSON }}
           GOOGLE_PLAY_PACKAGE_NAME: ai.elapp.app
           GOOGLE_PLAY_TRACK: ${{ inputs.play_track || vars.GOOGLE_PLAY_TRACK || 'beta' }}
           AAB_FILE_PATH: build/app/outputs/bundle/release/app-release.aab
