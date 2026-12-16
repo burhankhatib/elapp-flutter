@@ -2,36 +2,34 @@
 """
 Automated Google Play Console AAB Uploader for EL App (`ai.elapp.app`).
 
-Uses the official Google Play Android Developer API v3 (`androidpublisher`) to:
+Uses `google.auth.transport.requests.AuthorizedSession` (requests/urllib3,
+avoiding legacy `httplib2` 60s timeout and HTTP 308 bugs) against the official
+Google Play Android Developer REST API v3 (`androidpublisher`) to:
 1. Authenticate via `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`.
-2. Upload the signed release `.aab` (`AAB_FILE_PATH`).
-3. Assign it to `GOOGLE_PLAY_TRACK` (default: `internal`; supports `internal`,
-   `alpha`, `beta`, `production`) with bilingual `en-US` and `ar` release notes.
-4. Gracefully fall back from `status="completed"` to `status="draft"` if the
-   Play Console app is still in initial Draft setup state.
-5. Gracefully exit 0 if the current `versionCode` was already uploaded on a
-   previous commit without a version bump.
+2. Stream the signed release `.aab` (`AAB_FILE_PATH`) with a 600s read timeout.
+3. Assign it to `GOOGLE_PLAY_TRACK` (default: `beta` = Open testing) with
+   bilingual `en-US` and `ar` release notes.
+4. Automatically handle Draft-app fallbacks, missing locale fallbacks,
+   `changesNotSentForReview=true` commits, and duplicate `versionCode` guards.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import socket
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
-import google_auth_httplib2
-import httplib2
+from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
-from googleapiclient.http import MediaFileUpload
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
+API_BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3"
+UPLOAD_BASE = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3"
 MAX_RELEASE_NOTES_LEN = 495
-HTTP_TIMEOUT_SECONDS = 600
-UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+CONNECT_TIMEOUT = 30
+READ_TIMEOUT = 600
 
 
 def _truncate_notes(text: str) -> str:
@@ -39,14 +37,6 @@ def _truncate_notes(text: str) -> str:
     if len(cleaned) <= MAX_RELEASE_NOTES_LEN:
         return cleaned
     return cleaned[: MAX_RELEASE_NOTES_LEN - 1].rstrip() + "…"
-
-
-def _extract_error_text(err: HttpError) -> str:
-    try:
-        raw = err.content.decode("utf-8", errors="replace")
-    except Exception:
-        raw = str(err)
-    return f"{err} | {raw}"
 
 
 def main() -> int:
@@ -108,66 +98,56 @@ def main() -> int:
         )
         return 1
 
-    socket.setdefaulttimeout(HTTP_TIMEOUT_SECONDS)
     credentials = service_account.Credentials.from_service_account_info(
         sa_info, scopes=SCOPES
     )
-    authed_http = google_auth_httplib2.AuthorizedHttp(
-        credentials, http=httplib2.Http(timeout=HTTP_TIMEOUT_SECONDS)
-    )
-    service = build(
-        "androidpublisher", "v3", http=authed_http, cache_discovery=False
-    )
+    session = AuthorizedSession(credentials)
+    pkg_enc = quote(package_name, safe="")
 
+    size_mb = aab_path.stat().st_size / (1024 * 1024)
     print(
-        f"🚀 Starting Google Play Console upload for '{package_name}' -> track '{track}' ({aab_path})..."
+        f"🚀 Starting Google Play Console upload for '{package_name}' -> track '{track}' "
+        f"({aab_path}, {size_mb:.1f} MB)..."
     )
 
-    try:
-        edit = service.edits().insert(body={}, packageName=package_name).execute(
-            num_retries=3
-        )
-        edit_id = edit["id"]
-    except HttpError as err:
-        details = _extract_error_text(err)
+    # 1. Create Edit
+    edit_resp = session.post(
+        f"{API_BASE}/applications/{pkg_enc}/edits",
+        json={},
+        timeout=(CONNECT_TIMEOUT, 60),
+    )
+    if edit_resp.status_code >= 400:
+        details = f"HTTP {edit_resp.status_code}: {edit_resp.text}"
         if "applicationNotFound" in details or "Package not found" in details:
             print(
                 "::error::Google Play Console returned 'Package not found' for "
-                f"'{package_name}'. Google Play requires uploading the VERY FIRST "
-                ".aab manually once in the Play Console web UI to initialize the app; "
-                "all subsequent releases will upload automatically.",
+                f"'{package_name}'. Upload the very first .aab manually once in "
+                "Play Console; all future releases will upload automatically.",
                 file=sys.stderr,
             )
         else:
             print(f"::error::Failed to create Play Store edit: {details}", file=sys.stderr)
         return 1
 
-    try:
-        media = MediaFileUpload(
-            str(aab_path),
-            mimetype="application/octet-stream",
-            chunksize=UPLOAD_CHUNK_BYTES,
-            resumable=True,
+    edit_id = edit_resp.json()["id"]
+    edit_enc = quote(str(edit_id), safe="")
+
+    # 2. Stream Signed AAB Bundle
+    with aab_path.open("rb") as aab_stream:
+        upload_resp = session.post(
+            f"{UPLOAD_BASE}/applications/{pkg_enc}/edits/{edit_enc}/bundles?uploadType=media",
+            data=aab_stream,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
         )
-        upload_req = (
-            service.edits()
-            .bundles()
-            .upload(packageName=package_name, editId=edit_id, media_body=media)
-        )
-        bundle_resp = None
-        while bundle_resp is None:
-            status, bundle_resp = upload_req.next_chunk(num_retries=3)
-            if status:
-                print(f"   Upload progress: {int(status.progress() * 100)}%")
-        version_code = bundle_resp["versionCode"]
-        print(f"✅ Uploaded AAB bundle with versionCode={version_code}")
-    except HttpError as err:
-        details = _extract_error_text(err)
+
+    if upload_resp.status_code >= 400:
+        details = f"HTTP {upload_resp.status_code}: {upload_resp.text}"
         lower = details.lower()
         if (
             "already been used" in lower
             or "apkupgradeversionconflict" in lower
-            or "version code" in lower and "already" in lower
+            or ("version code" in lower and "already" in lower)
         ):
             print(
                 f"ℹ️ This versionCode is already present in Google Play Console ({details}). "
@@ -177,6 +157,10 @@ def main() -> int:
         print(f"::error::Failed to upload AAB bundle: {details}", file=sys.stderr)
         return 1
 
+    bundle_json = upload_resp.json()
+    version_code = bundle_json["versionCode"]
+    print(f"✅ Uploaded AAB bundle with versionCode={version_code}")
+
     bilingual_notes = [
         {"language": "en-US", "text": notes_en},
         {"language": "ar", "text": notes_ar},
@@ -184,29 +168,6 @@ def main() -> int:
     english_only_notes = [
         {"language": "en-US", "text": notes_en},
     ]
-
-    def _assign_and_commit(
-        release_status: str, notes_list: list[dict[str, str]]
-    ) -> None:
-        release_payload: dict[str, object] = {
-            "name": release_name,
-            "versionCodes": [str(version_code)],
-            "status": release_status,
-        }
-        if notes_list:
-            release_payload["releaseNotes"] = notes_list
-
-        service.edits().tracks().update(
-            packageName=package_name,
-            editId=edit_id,
-            track=track,
-            body={"track": track, "releases": [release_payload]},
-        ).execute()
-
-        service.edits().commit(
-            packageName=package_name,
-            editId=edit_id,
-        ).execute()
 
     attempts: list[tuple[str, list[dict[str, str]], str]] = [
         ("completed", bilingual_notes, "completed (en-US + ar)"),
@@ -216,34 +177,80 @@ def main() -> int:
         ("draft", [], "draft (no release notes)"),
     ]
 
-    last_error_details = ""
+    track_enc = quote(track, safe="")
+    last_error = ""
+
     for idx, (status_candidate, notes_candidate, label) in enumerate(attempts):
-        try:
-            _assign_and_commit(status_candidate, notes_candidate)
+        release_payload: dict[str, object] = {
+            "name": release_name,
+            "versionCodes": [str(version_code)],
+            "status": status_candidate,
+        }
+        if notes_candidate:
+            release_payload["releaseNotes"] = notes_candidate
+
+        track_resp = session.put(
+            f"{API_BASE}/applications/{pkg_enc}/edits/{edit_enc}/tracks/{track_enc}",
+            json={"track": track, "releases": [release_payload]},
+            timeout=(CONNECT_TIMEOUT, 120),
+        )
+        if track_resp.status_code >= 400:
+            last_error = f"Track update HTTP {track_resp.status_code}: {track_resp.text}"
+            lower = last_error.lower()
+            if (
+                "draft" in lower
+                or "language" in lower
+                or "releasenotes" in lower
+                or "localization" in lower
+            ) and idx < len(attempts) - 1:
+                print(
+                    f"ℹ️ Track update '{label}' rejected ({last_error}); "
+                    f"trying '{attempts[idx + 1][2]}'..."
+                )
+                continue
+            break
+
+        # Commit edit (first standard commit, then changesNotSentForReview=true if needed)
+        commit_resp = session.post(
+            f"{API_BASE}/applications/{pkg_enc}/edits/{edit_enc}:commit",
+            timeout=(CONNECT_TIMEOUT, 120),
+        )
+        if commit_resp.status_code >= 400 and (
+            "changesnotsentforreview" in commit_resp.text.lower()
+            or "cannot be sent for review automatically" in commit_resp.text.lower()
+        ):
+            print(
+                "ℹ️ Play Console requires changesNotSentForReview=true; retrying commit..."
+            )
+            commit_resp = session.post(
+                f"{API_BASE}/applications/{pkg_enc}/edits/{edit_enc}:commit?changesNotSentForReview=true",
+                timeout=(CONNECT_TIMEOUT, 120),
+            )
+
+        if commit_resp.status_code < 400:
             print(
                 f"🎉 Successfully published versionCode={version_code} ({release_name}) "
                 f"to Google Play Console track '{track}' [{label}]!"
             )
             return 0
-        except HttpError as err:
-            last_error_details = _extract_error_text(err)
-            lower = last_error_details.lower()
-            can_retry = (
-                "draft" in lower
-                or "language" in lower
-                or "releasenotes" in lower
-                or "localization" in lower
+
+        last_error = f"Commit HTTP {commit_resp.status_code}: {commit_resp.text}"
+        lower = last_error.lower()
+        if (
+            "draft" in lower
+            or "language" in lower
+            or "releasenotes" in lower
+            or "localization" in lower
+        ) and idx < len(attempts) - 1:
+            print(
+                f"ℹ️ Commit '{label}' rejected ({last_error}); "
+                f"trying '{attempts[idx + 1][2]}'..."
             )
-            if can_retry and idx < len(attempts) - 1:
-                print(
-                    f"ℹ️ Attempt '{label}' rejected by Play Console ({last_error_details}); "
-                    f"trying fallback '{attempts[idx + 1][2]}'..."
-                )
-                continue
-            break
+            continue
+        break
 
     print(
-        f"::error::Failed to commit Google Play track '{track}': {last_error_details}",
+        f"::error::Failed to commit Google Play track '{track}': {last_error}",
         file=sys.stderr,
     )
     return 1

@@ -8,13 +8,62 @@ on:
   workflow_dispatch:
     inputs:
       play_track:
-        description: 'Google Play Console track (internal, alpha, beta, production)'
+        description: 'Google Play Console track (beta=Open testing, alpha=Closed, internal, production)'
+        required: false
+        default: 'beta'
+      reuse_aab_run_id:
+        description: 'Optional: existing Actions run ID to upload its signed AAB immediately without rebuilding'
         required: false
         default: ''
 
 jobs:
+  fast-play-upload:
+    name: Fast Upload Existing Signed AAB to Google Play Console
+    if: github.event_name == 'workflow_dispatch' && inputs.reuse_aab_run_id != ''
+    runs-on: ubuntu-latest
+    environment: ELAPP_KEYSTORE
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract app version & build number from pubspec.yaml
+        id: meta
+        run: |
+          RAW_VER=$(grep -E '^version:\s*' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '\r')
+          APP_VERSION="${RAW_VER%%+*}"
+          APP_BUILD="${RAW_VER#*+}"
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${APP_BUILD}" >> "$GITHUB_OUTPUT"
+
+      - name: Download Signed Play Store AAB from Run ${{ inputs.reuse_aab_run_id }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_RUN_ID: ${{ inputs.reuse_aab_run_id }}
+        run: |
+          mkdir -p /tmp/reused_aab
+          gh run download "${TARGET_RUN_ID}" \
+            --name "elapp-v${{ steps.meta.outputs.version }}-playstore-aab" \
+            --dir /tmp/reused_aab
+          ls -lh /tmp/reused_aab
+
+      - name: Upload Signed AAB Directly to Google Play Console
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON || secrets.GOOGLE_PLAY_JSON || secrets.SERVICE_ACCOUNT_JSON }}
+          GOOGLE_PLAY_PACKAGE_NAME: ai.elapp.app
+          GOOGLE_PLAY_TRACK: ${{ inputs.play_track || vars.GOOGLE_PLAY_TRACK || 'beta' }}
+          AAB_FILE_PATH: /tmp/reused_aab/app-release.aab
+          RELEASE_NAME: "${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.build }})"
+          RELEASE_NOTES_EN: ${{ vars.MOBILE_RELEASE_NOTES_EN || 'New EL App release with dedicated bottom Worship Music player, Hamburger Menu with Quick-Edit User Profile Card, and continuous background audio.' }}
+          RELEASE_NOTES_AR: ${{ vars.MOBILE_RELEASE_NOTES_AR || 'إصدار جديد لتطبيق EL App يتضمن زر الترانيم المخصص في الشريط السفلي، والقائمة الشاملة مع بطاقة التعديل السريع للملف الشخصي، وتشغيل الصوت في الخلفية.' }}
+        run: |
+          python3 -m pip install --quiet google-auth requests
+          python3 scripts/upload_to_play_store.py
+
   analyze-and-test:
     name: Analyze & Test
+    if: !(github.event_name == 'workflow_dispatch' && inputs.reuse_aab_run_id != '')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,8 +186,6 @@ jobs:
           files: release_assets/*
 
       # 2. Automatically upload the privately-signed .aab directly to Google Play Console!
-      #    Defaults to 'beta' (Google Play API's track ID for "Open testing"), overridable via
-      #    GOOGLE_PLAY_TRACK variable or workflow_dispatch input.
       - name: Upload Signed AAB Directly to Google Play Console
         if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.signed == 'true'
         env:
@@ -154,7 +201,7 @@ jobs:
             echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret not set yet; skipping direct Google Play Console upload."
             exit 0
           fi
-          python3 -m pip install --quiet google-api-python-client google-auth google-auth-httplib2 httplib2
+          python3 -m pip install --quiet google-auth requests
           python3 scripts/upload_to_play_store.py
 
   build-ios:
