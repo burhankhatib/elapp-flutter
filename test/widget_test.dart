@@ -240,6 +240,15 @@ void main() {
         if (req.url.path == '/api/music/albums') {
           return http.Response(jsonEncode({'albums': []}), 200);
         }
+        if (req.url.path == '/api/music/search') {
+          return http.Response(
+            jsonEncode({'songs': [], 'albums': [], 'artists': []}),
+            200,
+          );
+        }
+        if (req.url.path == '/api/profile') {
+          return http.Response(jsonEncode({'name': 'Guest'}), 200);
+        }
         return http.Response('{}', 200);
       });
 
@@ -267,15 +276,33 @@ void main() {
       expect(find.byType(ElAppAnimatedLogo), findsWidgets);
       expect(find.text('EL APP'), findsOneWidget);
 
+      // Verify dedicated Music button and Hamburger Menu item in bottom NavigationBar
+      expect(find.text('Music'), findsOneWidget);
+      expect(find.text('Menu'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.byIcon(Icons.menu_rounded),
+        ),
+        findsOneWidget,
+      );
+
       // Navigate to Bible tab and verify verse rendering
       await tester.tap(find.text('Bible'));
       await tester.pumpAndSettle(const Duration(milliseconds: 300));
       expect(find.textContaining('John 1'), findsOneWidget);
 
-      // Navigate to Account tab and switch language to Arabic (RTL)
-      await tester.tap(find.text('Account'));
+      // Navigate to dedicated Music tab
+      await tester.tap(find.text('Music'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Worship Music'), findsOneWidget);
+
+      // Navigate to Hamburger Menu tab and verify top User Card + website sections
+      await tester.tap(find.text('Menu'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Guest Session Active'), findsOneWidget);
+      expect(find.text('Book Library'), findsOneWidget);
+      expect(find.text('Theological Articles'), findsOneWidget);
 
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ElApp)),
@@ -286,6 +313,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.text('ال أپ'), findsWidgets);
+      expect(find.text('ترانيم'), findsOneWidget);
+      expect(find.text('القائمة'), findsOneWidget);
       expect(find.text('وضع الزائر النشط'), findsOneWidget);
 
       // Unmount cleanly so no pending 8s logo replay timer leaks

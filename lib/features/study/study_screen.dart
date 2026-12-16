@@ -10,6 +10,18 @@ import '../auth/auth_controller.dart';
 import '../chat/chat_controller.dart';
 import 'study_controller.dart';
 
+class StudyComparativeModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setComparative(bool enabled) => state = enabled;
+}
+
+final studyComparativeModeProvider =
+    NotifierProvider<StudyComparativeModeNotifier, bool>(
+  StudyComparativeModeNotifier.new,
+);
+
 class StudyScreen extends ConsumerStatefulWidget {
   const StudyScreen({super.key});
 
@@ -18,7 +30,6 @@ class StudyScreen extends ConsumerStatefulWidget {
 }
 
 class _StudyScreenState extends ConsumerState<StudyScreen> {
-  bool _showComparative = false;
 
   Future<void> _promptGenerateLesson() async {
     final strings = ref.read(appStringsProvider);
@@ -110,13 +121,16 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
     final studyState = ref.watch(studyControllerProvider);
+    final showComparative = ref.watch(studyComparativeModeProvider);
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 14,
         title: ElTopSegmentedBar<bool>(
-          selected: _showComparative,
-          onChanged: (v) => setState(() => _showComparative = v),
+          selected: showComparative,
+          onChanged: (v) => ref
+              .read(studyComparativeModeProvider.notifier)
+              .setComparative(v),
           items: [
             ElSegmentItem<bool>(
               value: false,
@@ -138,7 +152,7 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
           ),
         ],
       ),
-      floatingActionButton: !_showComparative
+      floatingActionButton: !showComparative
           ? FloatingActionButton.extended(
               onPressed: studyState.isGeneratingLesson
                   ? null
@@ -175,7 +189,7 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
                   : const Icon(Icons.auto_awesome_rounded),
               label: Text(strings.generateComparativeStudy),
             ),
-      body: _showComparative
+      body: showComparative
           ? _buildComparativeList(studyState, strings, colors)
           : _buildBibleStudyList(studyState, strings, colors),
     );

@@ -180,7 +180,14 @@ const List<_WorshipGenreOption> _kWorshipGenreOptions = [
 ];
 
 class ExploreScreen extends ConsumerStatefulWidget {
-  const ExploreScreen({super.key});
+  const ExploreScreen({
+    super.key,
+    this.initialSection = 0,
+    this.worshipOnlyMode = false,
+  });
+
+  final int initialSection;
+  final bool worshipOnlyMode;
 
   @override
   ConsumerState<ExploreScreen> createState() => _ExploreScreenState();
@@ -189,7 +196,7 @@ class ExploreScreen extends ConsumerStatefulWidget {
 class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   static const int _songsPageSize = 80;
 
-  int _section = 0; // 0 = Books, 1 = Articles, 2 = Worship
+  late int _section; // 0 = Books, 1 = Articles, 2 = Worship
   int _worshipSubTab = 0; // 0 = Albums, 1 = Songs, 2 = Artists, 3 = My Music
 
   List<Map<String, dynamic>> _books = const [];
@@ -231,6 +238,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   @override
   void initState() {
     super.initState();
+    _section = widget.worshipOnlyMode ? 2 : widget.initialSection;
     Future.microtask(_loadAll);
   }
 
@@ -251,10 +259,16 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final api = ref.read(elAppApiClientProvider);
     try {
       final results = await Future.wait([
-        api
-            .fetchLibrarySources()
-            .catchError((_) => const <Map<String, dynamic>>[]),
-        api.fetchArticles().catchError((_) => const <Map<String, dynamic>>[]),
+        if (widget.worshipOnlyMode)
+          Future.value(const <Map<String, dynamic>>[])
+        else
+          api
+              .fetchLibrarySources()
+              .catchError((_) => const <Map<String, dynamic>>[]),
+        if (widget.worshipOnlyMode)
+          Future.value(const <Map<String, dynamic>>[])
+        else
+          api.fetchArticles().catchError((_) => const <Map<String, dynamic>>[]),
         api
             .fetchWorshipAlbums(
               limit: 120,
@@ -742,6 +756,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     ref
         .read(chatControllerProvider.notifier)
         .startBookChat(ActiveBookContext.fromBookMap(book));
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
     ref.read(activeTabProvider.notifier).selectTab(0);
   }
 
@@ -950,12 +967,16 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
     final isAr = strings.isAr;
+    final audioState = ref.watch(audioDockControllerProvider);
+    final isMusicPlaying = !audioState.isTts && audioState.isPlaying;
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
         title: Text(
-          strings.navExplore,
+          widget.worshipOnlyMode
+              ? (isAr ? 'استوديو الترانيم' : 'Worship Music')
+              : strings.navExplore,
           style: TextStyle(
             fontSize: 19,
             fontWeight: FontWeight.w900,
@@ -963,39 +984,75 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           ),
         ),
         actions: [
+          if (widget.worshipOnlyMode) ...[
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                backgroundColor: colors.primaryCyan.withValues(alpha: 0.16),
+                foregroundColor: colors.primaryCyan,
+              ),
+              onPressed: () => ref
+                  .read(audioDockControllerProvider.notifier)
+                  .playOrToggleDedicatedMusic(toggleIfAlreadyPlaying: true),
+              icon: Icon(
+                isMusicPlaying
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+                size: 18,
+              ),
+              label: Text(
+                isMusicPlaying
+                    ? (isAr ? 'إيقاف' : 'Pause')
+                    : (isAr ? 'تشغيل' : 'Play'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (audioState.currentSong != null)
+              IconButton(
+                tooltip: isAr ? 'مشغل الاستوديو' : 'Open Player',
+                icon: Icon(
+                  Icons.tune_rounded,
+                  color: colors.primaryCyan,
+                ),
+                onPressed: () => showWorshipPlayerSheet(context),
+              ),
+          ],
           IconButton(
             tooltip: isAr ? 'تحديث' : 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _loadAll,
           ),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(54),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: ElTopSegmentedBar<int>(
-              selected: _section,
-              onChanged: (v) => setState(() => _section = v),
-              items: [
-                ElSegmentItem<int>(
-                  value: 0,
-                  icon: Icons.local_library_outlined,
-                  label: strings.libraryTab,
+        bottom: widget.worshipOnlyMode
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(54),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: ElTopSegmentedBar<int>(
+                    selected: _section,
+                    onChanged: (v) => setState(() => _section = v),
+                    items: [
+                      ElSegmentItem<int>(
+                        value: 0,
+                        icon: Icons.local_library_outlined,
+                        label: strings.libraryTab,
+                      ),
+                      ElSegmentItem<int>(
+                        value: 1,
+                        icon: Icons.article_outlined,
+                        label: isAr ? 'مقالات' : strings.articlesTab,
+                      ),
+                      ElSegmentItem<int>(
+                        value: 2,
+                        icon: Icons.music_note_outlined,
+                        label: strings.musicTab,
+                      ),
+                    ],
+                  ),
                 ),
-                ElSegmentItem<int>(
-                  value: 1,
-                  icon: Icons.article_outlined,
-                  label: isAr ? 'مقالات' : strings.articlesTab,
-                ),
-                ElSegmentItem<int>(
-                  value: 2,
-                  icon: Icons.music_note_outlined,
-                  label: strings.musicTab,
-                ),
-              ],
-            ),
-          ),
-        ),
+              ),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

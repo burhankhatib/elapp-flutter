@@ -1914,6 +1914,60 @@ class AudioDockController extends Notifier<ActiveAudioState> {
     }
   }
 
+  /// Triggered by the dedicated bottom-menu Music button:
+  /// - If TTS is active with a saved worship session, resumes the saved worship queue.
+  /// - If a worship song is already queued, resumes playback (or toggles pause when tapped while already on the Music tab).
+  /// - Otherwise fetches the Most Popular worship songs and starts Continuous Autoplay immediately.
+  Future<void> playOrToggleDedicatedMusic({
+    bool toggleIfAlreadyPlaying = false,
+  }) async {
+    if (state.isTts && state.savedMusicSnapshot != null) {
+      await resumeSavedWorshipMusic();
+      return;
+    }
+    if (state.currentSong != null) {
+      if (state.isPlaying) {
+        if (toggleIfAlreadyPlaying) {
+          await togglePlayPause();
+        }
+      } else {
+        await togglePlayPause();
+      }
+      return;
+    }
+
+    try {
+      final api = ref.read(elAppApiClientProvider);
+      final catalog = await api.searchWorshipCatalog(
+        type: 'songs',
+        sort: 'most_popular',
+        limit: 30,
+      );
+      var rawSongs = (catalog['songs'] is List)
+          ? (catalog['songs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const <Map<String, dynamic>>[];
+
+      if (rawSongs.isEmpty) {
+        rawSongs = await api.fetchAutoplayRecommendations(limit: 20);
+      }
+
+      final items = rawSongs
+          .map(WorshipSongItem.fromJson)
+          .where((s) => s.songUrl.trim().isNotEmpty)
+          .toList();
+      if (items.isNotEmpty) {
+        await playWorshipQueue(
+          items,
+          startIndex: 0,
+          source: 'bottom_music_button',
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> stopAndDismiss() async {
     _flushPreviousTrackCompletionAnalytics();
     _loadGeneration++;

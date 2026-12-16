@@ -15,6 +15,7 @@ import '../auth/auth_controller.dart';
 import '../auth/sign_in_sheet.dart';
 import '../bible/scripture_context_explorer_sheet.dart';
 import '../explore/audio_dock_controller.dart';
+import '../explore/explore_screen.dart';
 import 'biblical_characters_data.dart';
 import 'chat_controller.dart';
 import 'chat_models.dart';
@@ -247,7 +248,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               book: chatState.activeBook!,
               language: strings.language,
               onChangeBook: () {
-                ref.read(activeTabProvider.notifier).selectTab(3);
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ExploreScreen(initialSection: 0),
+                  ),
+                );
               },
               onExit: chatState.isStreaming
                   ? null

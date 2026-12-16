@@ -790,6 +790,32 @@ class ElAppApiClient {
     return data is Map<String, dynamic> ? data : const {};
   }
 
+  Future<String?> uploadProfileAvatar({
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final creds = await _credentialResolver();
+    final request = http.MultipartRequest('POST', _uri('/api/profile/upload'));
+    request.headers['X-Guest-Id'] = creds.guestId;
+    if (creds.bearerToken != null && creds.bearerToken!.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer ${creds.bearerToken}';
+    }
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await _http.send(request);
+    final response = await http.Response.fromStream(streamed);
+    final data = _decodeResponse(response);
+    if (data is Map<String, dynamic> && data['imageUrl'] is String) {
+      return data['imageUrl'] as String;
+    }
+    return null;
+  }
+
   Future<List<Map<String, dynamic>>> fetchPersonalFiles() async {
     final res = await _http.get(
       _uri('/api/profile/files'),

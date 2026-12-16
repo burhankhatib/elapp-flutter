@@ -14,7 +14,6 @@ import '../../core/update/app_update_controller.dart';
 import '../../core/widgets/el_app_logo.dart';
 import '../../core/widgets/el_media_image.dart';
 import '../../core/widgets/glass_widgets.dart';
-import '../account/account_screen.dart';
 import '../auth/auth_controller.dart';
 import '../bible/bible_screen.dart';
 import '../chat/chat_controller.dart';
@@ -22,6 +21,7 @@ import '../chat/chat_screen.dart';
 import '../explore/audio_dock_controller.dart';
 import '../explore/explore_screen.dart';
 import '../explore/worship_player_sheet.dart';
+import '../menu/menu_screen.dart';
 import '../study/study_screen.dart';
 
 class AppShell extends ConsumerStatefulWidget {
@@ -45,8 +45,8 @@ class _AppShellState extends ConsumerState<AppShell>
     ChatScreen(),
     BibleScreen(),
     StudyScreen(),
-    ExploreScreen(),
-    AccountScreen(),
+    ExploreScreen(initialSection: 2, worshipOnlyMode: true),
+    MenuScreen(),
   ];
 
   @override
@@ -166,6 +166,18 @@ class _AppShellState extends ConsumerState<AppShell>
                   indicatorColor: colors.primaryCyan.withValues(alpha: 0.16),
                   onDestinationSelected: (idx) {
                     HapticFeedback.selectionClick();
+                    if (idx == 3) {
+                      final wasOnMusic = currentIndex == 3;
+                      ref.read(activeTabProvider.notifier).selectTab(3);
+                      unawaited(
+                        ref
+                            .read(audioDockControllerProvider.notifier)
+                            .playOrToggleDedicatedMusic(
+                              toggleIfAlreadyPlaying: wasOnMusic,
+                            ),
+                      );
+                      return;
+                    }
                     ref.read(activeTabProvider.notifier).selectTab(idx);
                   },
                   destinations: [
@@ -194,20 +206,29 @@ class _AppShellState extends ConsumerState<AppShell>
                       label: strings.navStudy,
                     ),
                     NavigationDestination(
-                      icon: const Icon(Icons.explore_outlined),
+                      icon: Icon(
+                        (!audioState.isTts && audioState.isPlaying)
+                            ? Icons.graphic_eq_rounded
+                            : Icons.play_circle_outline_rounded,
+                        color: (!audioState.isTts && audioState.isPlaying)
+                            ? colors.primaryCyan
+                            : null,
+                      ),
                       selectedIcon: Icon(
-                        Icons.explore_rounded,
+                        (!audioState.isTts && audioState.isPlaying)
+                            ? Icons.graphic_eq_rounded
+                            : Icons.play_circle_fill_rounded,
                         color: colors.primaryCyan,
                       ),
-                      label: strings.navExplore,
+                      label: strings.navMusic,
                     ),
                     NavigationDestination(
-                      icon: const Icon(Icons.person_outline_rounded),
+                      icon: const Icon(Icons.menu_rounded),
                       selectedIcon: Icon(
-                        Icons.person_rounded,
+                        Icons.menu_rounded,
                         color: colors.primaryCyan,
                       ),
-                      label: strings.navAccount,
+                      label: strings.navMenu,
                     ),
                   ],
                 ),

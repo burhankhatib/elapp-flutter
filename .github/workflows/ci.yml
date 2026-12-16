@@ -39,34 +39,33 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build apk --release
-      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
+      - run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
       - run: flutter build appbundle --release
       - name: Prepare unsigned AAB for local private Play Store Upload Key signing
         run: |
-          cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab
-          zip -d build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
+          cp build/app/outputs/bundle/release/app-release.aab build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab
+          zip -d build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' || true
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.6-android-apk
-          path: build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
+          name: elapp-v1.0.7-android-apk
+          path: build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: elapp-v1.0.6-playstore-aab
+          name: elapp-v1.0.7-playstore-aab
           path: build/app/outputs/bundle/release/app-release.aab
-      - name: Publish GitHub Release v1.0.6
+      - name: Publish GitHub Release v1.0.7
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.6
-          name: EL App Mobile v1.0.6 (Build 7)
+          tag_name: v1.0.7
+          name: EL App Mobile v1.0.7 (Build 8)
           body: |
-            ### EL App Mobile v1.0.6 (Build 7)
-            - **Spotify-Grade Lockscreen & Continuous Autoplay (`∞`)**: Native multi-track gapless queue (`ExoPlayer` / `AVQueuePlayer`), proactive Continuous Autoplay radio, persistent queue restoration, and Song Radio.
-            - **Playable AI Worship Music Cards in Chat**: Interactive music cards inside chat bubbles for song, artist, album, mood, and popularity chart queries.
-            - **Live Music Analytics & Popularity Discovery**: Real-time play/like/save counts synced across `taraneem` and EL App with *Most Popular*, *Trending*, *Most Played*, *Most Liked*, *Most Saved*, and 8 spiritual mood filters.
+            ### EL App Mobile v1.0.7 (Build 8)
+            - **Dedicated Worship Music Bottom Button**: One-tap Worship Music button in the bottom navigation bar with instant playback/resume, live equalizer indicator, and dedicated Worship Music Studio view.
+            - **Hamburger Menu & Quick-Edit User Profile Card**: New Hamburger menu tab featuring an interactive top User Profile Card (photo upload, 1-tap theme/language/tradition/Bible/voice chips, and full Quick Profile Editor) plus direct access to Book Library, Theological Articles, Universal Scripture Search, Comparative Theology, History, Personal RAG Files, and all `elapp.ai` website pages.
           files: |
-            build/app/outputs/flutter-apk/elapp-v1.0.6-android.apk
-            build/app/outputs/bundle/release/elapp-v1.0.6-unsigned.aab
+            build/app/outputs/flutter-apk/elapp-v1.0.7-android.apk
+            build/app/outputs/bundle/release/elapp-v1.0.7-unsigned.aab
 
   build-ios:
     name: Build iOS Device & Simulator Bundles (macOS Xcode)

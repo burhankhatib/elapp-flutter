@@ -19,6 +19,18 @@ import 'bible_books_data.dart';
 import 'bible_controller.dart';
 import 'scripture_context_explorer_sheet.dart';
 
+class BibleSearchModeNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setSearchMode(bool enabled) => state = enabled;
+}
+
+final bibleSearchModeProvider =
+    NotifierProvider<BibleSearchModeNotifier, bool>(
+  BibleSearchModeNotifier.new,
+);
+
 class BibleScreen extends ConsumerStatefulWidget {
   const BibleScreen({super.key});
 
@@ -27,7 +39,6 @@ class BibleScreen extends ConsumerStatefulWidget {
 }
 
 class _BibleScreenState extends ConsumerState<BibleScreen> {
-  bool _showSearchMode = false;
   final _searchController = TextEditingController();
 
   @override
@@ -106,6 +117,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
     final colors = context.elColors;
     final strings = ref.watch(appStringsProvider);
     final bibleState = ref.watch(bibleControllerProvider);
+    final showSearchMode = ref.watch(bibleSearchModeProvider);
     final fontScale = ref.watch(readingFontScaleProvider);
     final versionItems = bibleVersionsForLanguage(
       strings.language,
@@ -116,8 +128,10 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
       appBar: AppBar(
         titleSpacing: 14,
         title: ElTopSegmentedBar<bool>(
-          selected: _showSearchMode,
-          onChanged: (s) => setState(() => _showSearchMode = s),
+          selected: showSearchMode,
+          onChanged: (s) => ref
+              .read(bibleSearchModeProvider.notifier)
+              .setSearchMode(s),
           items: [
             ElSegmentItem<bool>(
               value: false,
@@ -168,7 +182,7 @@ class _BibleScreenState extends ConsumerState<BibleScreen> {
           ),
         ],
       ),
-      body: _showSearchMode
+      body: showSearchMode
           ? _ScriptureSearchView(controller: _searchController)
           : Column(
               children: [

@@ -47,6 +47,8 @@ class AppStrings {
   String get navChat => isAr ? 'المحادثة' : 'Chat';
   String get navBible => isAr ? 'الكتاب المقدس' : 'Bible';
   String get navStudy => isAr ? 'الدراسة' : 'Study';
+  String get navMusic => isAr ? 'ترانيم' : 'Music';
+  String get navMenu => isAr ? 'القائمة' : 'Menu';
   String get navExplore => isAr ? 'استكشاف' : 'Explore';
   String get navAccount => isAr ? 'الحساب' : 'Account';
 
