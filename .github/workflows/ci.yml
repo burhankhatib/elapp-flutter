@@ -63,7 +63,7 @@ jobs:
 
   analyze-and-test:
     name: Analyze & Test
-    if: !(github.event_name == 'workflow_dispatch' && inputs.reuse_aab_run_id != '')
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.reuse_aab_run_id != '') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
