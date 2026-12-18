@@ -32,6 +32,17 @@ CONNECT_TIMEOUT = 30
 READ_TIMEOUT = 600
 
 
+def _write_summary(markdown_line: str) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(f"{markdown_line}\n")
+    except OSError:
+        pass
+
+
 def _truncate_notes(text: str) -> str:
     cleaned = " ".join((text or "").strip().split())
     if len(cleaned) <= MAX_RELEASE_NOTES_LEN:
@@ -149,9 +160,16 @@ def main() -> int:
             or "apkupgradeversionconflict" in lower
             or ("version code" in lower and "already" in lower)
         ):
+            session.delete(
+                f"{API_BASE}/applications/{pkg_enc}/edits/{edit_enc}",
+                timeout=(CONNECT_TIMEOUT, 30),
+            )
             print(
-                f"ℹ️ This versionCode is already present in Google Play Console ({details}). "
+                f"ℹ️ This versionCode ({release_name}) is already present in Google Play Console. "
                 "Skipping duplicate upload — bump 'version:' in pubspec.yaml for the next store release."
+            )
+            _write_summary(
+                f"- **Google Play Console (`{package_name}`)**: Skipped duplicate `versionCode` for `{release_name}` (already published on Play Console). Bump `version:` in `pubspec.yaml` to publish a new bundle."
             )
             return 0
         print(f"::error::Failed to upload AAB bundle: {details}", file=sys.stderr)
@@ -231,6 +249,9 @@ def main() -> int:
             print(
                 f"🎉 Successfully published versionCode={version_code} ({release_name}) "
                 f"to Google Play Console track '{track}' [{label}]!"
+            )
+            _write_summary(
+                f"- **Google Play Console (`{package_name}`)**: Published `versionCode={version_code}` (`{release_name}`) to track `{track}` (`{label}`)."
             )
             return 0
 

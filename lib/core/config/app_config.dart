@@ -17,7 +17,7 @@ class AppConfig {
   );
   static const int appBuildNumber = int.fromEnvironment(
     'FLUTTER_BUILD_NUMBER',
-    defaultValue: 8,
+    defaultValue: 9,
   );
   static String get appVersionLabel => 'v$appVersion (Build $appBuildNumber)';
 
