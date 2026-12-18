@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ال أپ</string>
+    <string name="filter_view_oauth_callback">تسجيل الدخول إلى ال أپ</string>
+    <string name="filter_view_chat">فتح في ال أپ</string>
+</resources>

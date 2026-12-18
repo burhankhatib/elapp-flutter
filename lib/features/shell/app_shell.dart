@@ -95,17 +95,37 @@ class _AppShellState extends ConsumerState<AppShell>
   String? _lastConsumedTicket;
 
   void _handleIncomingUri(Uri uri) {
-    final isOAuthCallback = (uri.scheme == AppConfig.deepLinkScheme &&
-            uri.host == AppConfig.oauthCallbackHost) ||
-        uri.path.contains('oauth-callback');
-
-    if (isOAuthCallback) {
+    if (AppConfig.isOAuthCallbackUri(uri)) {
       final ticket = uri.queryParameters['ticket']?.trim();
       if (ticket != null && ticket.isNotEmpty) {
         if (_lastConsumedTicket == ticket) return;
         _lastConsumedTicket = ticket;
       }
       ref.read(authControllerProvider.notifier).handleOAuthDeepLink(uri);
+      return;
+    }
+
+    if (AppConfig.isChatDeepLinkUri(uri)) {
+      final songId = uri.queryParameters['song']?.trim() ?? '';
+      if (songId.isNotEmpty) {
+        ref.read(activeTabProvider.notifier).selectTab(3);
+        unawaited(
+          ref
+              .read(audioDockControllerProvider.notifier)
+              .playSongByIdFromDeepLink(songId),
+        );
+        return;
+      }
+
+      final tab = uri.queryParameters['tab']?.trim().toLowerCase() ?? '';
+      final tabIndex = switch (tab) {
+        'bible' => 1,
+        'study' => 2,
+        'music' || 'worship' => 3,
+        'menu' || 'profile' => 4,
+        _ => 0,
+      };
+      ref.read(activeTabProvider.notifier).selectTab(tabIndex);
     }
   }
 

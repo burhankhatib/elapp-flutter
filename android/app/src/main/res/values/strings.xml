@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EL App</string>
+    <string name="filter_view_oauth_callback">EL App Authentication</string>
+    <string name="filter_view_chat">Open in EL App</string>
+</resources>

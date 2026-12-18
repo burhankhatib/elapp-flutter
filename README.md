@@ -11,7 +11,7 @@ Native iOS and Android client for **[EL App (elapp.ai)](https://elapp.ai)** buil
 - **Dual-Engine Clerk Authentication + Guest Mode:**
   - Immediate Guest Mode on launch (`guest_<uuid>` stored in Keychain / EncryptedSharedPreferences).
   - Native Clerk Frontend API (`?_is_native=1`) Email+Password, Email OTP, 2FA, and 60-second Bearer JWT auto-refresh.
-  - Secure System-Browser Google / Apple / Passkey SSO via `https://elapp.ai/mobile-auth` → single-use sign-in ticket (`elapp://oauth-callback`) with strict CSRF `state` verification.
+  - Secure System-Browser Google / Apple / Passkey SSO via `https://elapp.ai/mobile-auth` → single-use sign-in ticket via verified Android App Links (`https://elapp.ai/oauth-callback`, iOS fallback `elapp://oauth-callback`) with strict CSRF `state` verification.
   - Store-compliant permanent in-app Account Deletion (`DELETE /api/mobile/account`).
 
 ---
@@ -65,5 +65,5 @@ flutter test
 
 - **App Name:** `EL App` (`ال أپ` in Arabic UI)
 - **Bundle ID (iOS) / Application ID (Android):** `ai.elapp.app`
-- **Deep-Link Scheme:** `elapp://oauth-callback`
+- **Verified App Links / Deep Links:** `https://elapp.ai/oauth-callback`, `https://elapp.ai/chat` (iOS fallback: `elapp://oauth-callback`)
 - **Store Deployment Guide:** See [`docs/STORE_DEPLOYMENT_GUIDE.md`](docs/STORE_DEPLOYMENT_GUIDE.md)

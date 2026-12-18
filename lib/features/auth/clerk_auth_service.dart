@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -317,11 +318,18 @@ class ClerkAuthService {
     final stateNonce = 'st_${_uuid.v4().replaceAll('-', '')}';
     await _keyStore.write(_oauthPendingStateKey, stateNonce);
 
+    final platformTag = switch (defaultTargetPlatform) {
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.android => 'android',
+      _ => 'other',
+    };
+
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/mobile-auth').replace(
       queryParameters: {
         'state': stateNonce,
         'mode': isSignUp ? 'sign-up' : 'sign-in',
         'lang': languageCode,
+        if (platformTag != 'other') 'platform': platformTag,
       },
     );
 
@@ -340,7 +348,8 @@ class ClerkAuthService {
     }
   }
 
-  /// Consumes `elapp://oauth-callback?ticket=<single_use_ticket>&state=<nonce>`,
+  /// Consumes `https://elapp.ai/oauth-callback?ticket=<single_use_ticket>&state=<nonce>`
+  /// (verified Android App Link / Universal Link, or `elapp://oauth-callback` iOS fallback),
   /// validates the CSRF `state`, and exchanges the ticket for a native Clerk session.
   Future<({ClerkUserProfile user, String sessionId})> completeOAuthTicketHandoff(
     Uri callbackUri,

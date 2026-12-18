@@ -20,9 +20,60 @@ class AppConfig {
     defaultValue: 8,
   );
   static String get appVersionLabel => 'v$appVersion (Build $appBuildNumber)';
+
+  /// Verified Android App Links & iOS Universal Links hosts (`/.well-known/assetlinks.json`).
+  static const String appLinkHost = 'elapp.ai';
+  static const Set<String> verifiedAppLinkHosts = {
+    'elapp.ai',
+    'www.elapp.ai',
+  };
+  static const String oauthCallbackPath = '/oauth-callback';
+  static const String oauthAppLinkUri = 'https://elapp.ai/oauth-callback';
+
+  /// Legacy / iOS custom URL scheme fallback (`Info.plist` `CFBundleURLSchemes`).
   static const String deepLinkScheme = 'elapp';
   static const String oauthCallbackHost = 'oauth-callback';
   static const String oauthCallbackUri = 'elapp://oauth-callback';
+
+  /// Returns `true` when [uri] carries a verified `elapp.ai` / `www.elapp.ai` (or configured API host) web link.
+  static bool isVerifiedWebDeepLink(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'https' && scheme != 'http') return false;
+    final host = uri.host.toLowerCase();
+    if (verifiedAppLinkHosts.contains(host)) return true;
+    final configuredHost = Uri.tryParse(apiBaseUrl)?.host.toLowerCase() ?? '';
+    return configuredHost.isNotEmpty && host == configuredHost;
+  }
+
+  /// Returns `true` when [uri] is an OAuth / Clerk SSO ticket callback via either
+  /// verified HTTPS App Links (`https://elapp.ai/oauth-callback?...`) or the iOS custom scheme (`elapp://oauth-callback?...`).
+  static bool isOAuthCallbackUri(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == deepLinkScheme) {
+      return uri.host.toLowerCase() == oauthCallbackHost ||
+          uri.path == oauthCallbackPath ||
+          uri.path.startsWith('$oauthCallbackPath/');
+    }
+    if (isVerifiedWebDeepLink(uri)) {
+      return uri.path == oauthCallbackPath ||
+          uri.path.startsWith('$oauthCallbackPath/');
+    }
+    return false;
+  }
+
+  /// Returns `true` when [uri] is a verified `/chat` workspace or shared worship song App Link.
+  static bool isChatDeepLinkUri(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == deepLinkScheme) {
+      return uri.host.toLowerCase() == 'chat' ||
+          uri.path == '/chat' ||
+          uri.path.startsWith('/chat/');
+    }
+    if (isVerifiedWebDeepLink(uri)) {
+      return uri.path == '/chat' || uri.path.startsWith('/chat/');
+    }
+    return false;
+  }
 
   /// Public production Clerk publishable key for `https://clerk.elapp.ai`.
   static const String defaultClerkPublishableKey =

@@ -1968,6 +1968,51 @@ class AudioDockController extends Notifier<ActiveAudioState> {
     } catch (_) {}
   }
 
+  /// Resolves and plays a shared worship track (`https://elapp.ai/chat?song=<id>`)
+  /// received via a verified Android App Link or Universal Link.
+  Future<void> playSongByIdFromDeepLink(String rawSongId) async {
+    final targetId = rawSongId.trim();
+    if (targetId.isEmpty) return;
+
+    // If the requested song is already in the current queue, jump straight to it.
+    final existingIdx = state.queue.indexWhere((s) => s.id == targetId);
+    if (existingIdx >= 0) {
+      await playQueueAt(existingIdx);
+      return;
+    }
+
+    try {
+      final api = ref.read(elAppApiClientProvider);
+      final catalog = await api.searchWorshipCatalog(
+        type: 'songs',
+        sort: 'most_popular',
+        limit: 100,
+      );
+      final rawSongs = (catalog['songs'] is List)
+          ? (catalog['songs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const <Map<String, dynamic>>[];
+
+      final items = rawSongs
+          .map(WorshipSongItem.fromJson)
+          .where((s) => s.songUrl.trim().isNotEmpty)
+          .toList();
+
+      final matchIdx = items.indexWhere((s) => s.id == targetId);
+      if (matchIdx >= 0) {
+        await playWorshipQueue(
+          items,
+          startIndex: matchIdx,
+          source: 'app_link_share',
+        );
+      } else if (items.isNotEmpty) {
+        await playOrToggleDedicatedMusic();
+      }
+    } catch (_) {}
+  }
+
   Future<void> stopAndDismiss() async {
     _flushPreviousTrackCompletionAnalytics();
     _loadGeneration++;

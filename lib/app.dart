@@ -23,6 +23,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/oauth-callback',
         redirect: (context, state) => '/',
       ),
+      GoRoute(
+        path: '/chat',
+        redirect: (context, state) => '/',
+      ),
     ],
   );
 });

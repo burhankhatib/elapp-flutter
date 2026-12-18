@@ -195,7 +195,7 @@ void main() {
 
       final result = await service.completeOAuthTicketHandoff(
         Uri.parse(
-          'elapp://oauth-callback?ticket=tkt_live_abc&state=st_valid_nonce',
+          'https://elapp.ai/oauth-callback?ticket=tkt_live_abc&state=st_valid_nonce',
         ),
       );
       expect(result.sessionId, 'sess_101');
@@ -204,6 +204,51 @@ void main() {
 
       final jwt = await service.getValidSessionJwt();
       expect(jwt, 'eyJhbGciOiJSUzI1NiJ9.e30.sig');
+    });
+
+    test('validates verified HTTPS App Links and rejects untrusted hosts', () {
+      expect(
+        AppConfig.isOAuthCallbackUri(
+          Uri.parse('https://elapp.ai/oauth-callback?ticket=tkt_1&state=st_1'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppConfig.isOAuthCallbackUri(
+          Uri.parse('https://www.elapp.ai/oauth-callback?ticket=tkt_1&state=st_1'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppConfig.isOAuthCallbackUri(
+          Uri.parse('elapp://oauth-callback?ticket=tkt_1&state=st_1'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppConfig.isOAuthCallbackUri(
+          Uri.parse('https://evil.example.com/oauth-callback?ticket=tkt_1'),
+        ),
+        isFalse,
+      );
+      expect(
+        AppConfig.isChatDeepLinkUri(
+          Uri.parse('https://elapp.ai/chat?song=song_42'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppConfig.isChatDeepLinkUri(
+          Uri.parse('https://www.elapp.ai/chat?tab=music'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppConfig.isChatDeepLinkUri(
+          Uri.parse('https://elapp.ai/mobile-auth?state=st_1'),
+        ),
+        isFalse,
+      );
     });
   });
 
