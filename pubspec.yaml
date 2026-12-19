@@ -1,7 +1,7 @@
 name: elapp_flutter
 description: "EL App native iOS and Android application built with Flutter — Theological AI Workspace, Scripture Reader, Bible Study & Comparative Theology."
 publish_to: 'none'
-version: 1.0.7+9
+version: 1.0.8+10
 
 environment:
   sdk: ^3.6.0
