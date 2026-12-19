@@ -438,11 +438,13 @@ void main() {
       });
 
       expect(song.hasLyrics, isTrue);
+      expect(song.hasMix, isTrue);
       expect(song.displayLyrics(true), contains('نعمة الله العجيبة'));
       expect(song.availableModes, [
         WorshipTrackMode.full,
         WorshipTrackMode.instrumental,
         WorshipTrackMode.vocals,
+        WorshipTrackMode.mix,
       ]);
       expect(
         song.resolvedUrlForMode(WorshipTrackMode.full),
@@ -456,6 +458,41 @@ void main() {
         song.resolvedUrlForMode(WorshipTrackMode.vocals),
         'https://cdn.elapp.ai/songs/vocals.mp3',
       );
+      expect(
+        song.resolvedUrlForMode(WorshipTrackMode.mix),
+        'https://cdn.elapp.ai/songs/instrumental.mp3',
+      );
+      expect(WorshipTrackMode.mix.analyticsMode, 'full');
+      expect(WorshipTrackMode.fromName('mix'), WorshipTrackMode.mix);
+
+      final instOnly = computeMixGains(0.0);
+      expect(instOnly.instrumental, 1.0);
+      expect(instOnly.vocals, 0.0);
+
+      final practice = computeMixGains(0.25);
+      expect(practice.instrumental, 1.0);
+      expect(practice.vocals, closeTo(0.5, 0.001));
+
+      final fullMix = computeMixGains(0.5);
+      expect(fullMix.instrumental, 1.0);
+      expect(fullMix.vocals, 1.0);
+
+      final vocalBoost = computeMixGains(0.75);
+      expect(vocalBoost.instrumental, closeTo(0.5, 0.001));
+      expect(vocalBoost.vocals, 1.0);
+
+      final vocalsOnly = computeMixGains(1.0);
+      expect(vocalsOnly.instrumental, 0.0);
+      expect(vocalsOnly.vocals, 1.0);
+
+      final singleStemSong = WorshipSongItem.fromJson(const {
+        'id': 'song_2',
+        'title': 'Solo Hymn',
+        'song_url': 'https://cdn.elapp.ai/songs/solo.mp3',
+        'vocals_url': 'https://cdn.elapp.ai/songs/solo_vocals.mp3',
+      });
+      expect(singleStemSong.hasMix, isFalse);
+      expect(singleStemSong.hasMode(WorshipTrackMode.mix), isFalse);
     });
 
     test('evaluates mobile app semver and build updates accurately', () async {

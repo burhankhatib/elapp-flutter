@@ -18,35 +18,56 @@ import '../auth/auth_controller.dart';
 import 'el_audio_handler.dart';
 import 'worship_library_controller.dart';
 
-/// The 3 studio listening stem modes supported by EL App Worship tracks.
+/// The studio listening stem modes supported by EL App Worship tracks.
 enum WorshipTrackMode {
   full,
   instrumental,
-  vocals;
+  vocals,
+  mix;
 
   String label(bool isAr) => switch (this) {
         WorshipTrackMode.full => isAr ? 'ترنيمة كاملة' : 'Full Song',
         WorshipTrackMode.instrumental => isAr ? 'موسيقى فقط' : 'Instrumental',
         WorshipTrackMode.vocals => isAr ? 'صوت فقط' : 'Vocals',
+        WorshipTrackMode.mix => isAr ? 'مكس' : 'Mix',
       };
 
   String shortLabel(bool isAr) => switch (this) {
         WorshipTrackMode.full => isAr ? 'كاملة' : 'Full',
         WorshipTrackMode.instrumental => isAr ? 'موسيقى' : 'Music',
         WorshipTrackMode.vocals => isAr ? 'صوت' : 'Vocals',
+        WorshipTrackMode.mix => isAr ? 'مكس' : 'Mix',
       };
 
   IconData get icon => switch (this) {
         WorshipTrackMode.full => Icons.library_music_rounded,
         WorshipTrackMode.instrumental => Icons.piano_rounded,
         WorshipTrackMode.vocals => Icons.mic_rounded,
+        WorshipTrackMode.mix => Icons.tune_rounded,
       };
+
+  /// Safe analytics mode string accepted by backend `/api/music/analytics`.
+  String get analyticsMode =>
+      this == WorshipTrackMode.mix ? 'full' : name;
 
   static WorshipTrackMode fromName(String? raw) => switch (raw) {
         'instrumental' => WorshipTrackMode.instrumental,
         'vocals' => WorshipTrackMode.vocals,
+        'mix' => WorshipTrackMode.mix,
         _ => WorshipTrackMode.full,
       };
+}
+
+/// Computes studio crossfader gains for a [balance] in `[0.0, 1.0]`:
+/// - `0.0` = Instrumental only (100% music, 0% vocals)
+/// - `0.5` = Full Mix (100% music, 100% vocals)
+/// - `1.0` = Vocals only (0% music, 100% vocals)
+({double instrumental, double vocals}) computeMixGains(double balance) {
+  final b = balance.clamp(0.0, 1.0);
+  if (b <= 0.5) {
+    return (instrumental: 1.0, vocals: (b / 0.5).clamp(0.0, 1.0));
+  }
+  return (instrumental: ((1.0 - b) / 0.5).clamp(0.0, 1.0), vocals: 1.0);
 }
 
 enum AudioRepeatMode {
@@ -339,11 +360,13 @@ class WorshipSongItem {
   bool get hasInstrumental =>
       instrumentalUrl != null && instrumentalUrl!.isNotEmpty;
   bool get hasFull => songUrl.isNotEmpty;
+  bool get hasMix => hasVocals && hasInstrumental;
 
   bool hasMode(WorshipTrackMode mode) => switch (mode) {
         WorshipTrackMode.full => hasFull || hasVocals || hasInstrumental,
         WorshipTrackMode.instrumental => hasInstrumental,
         WorshipTrackMode.vocals => hasVocals,
+        WorshipTrackMode.mix => hasMix,
       };
 
   List<WorshipTrackMode> get availableModes => [
@@ -351,12 +374,14 @@ class WorshipSongItem {
         if (hasMode(WorshipTrackMode.instrumental))
           WorshipTrackMode.instrumental,
         if (hasMode(WorshipTrackMode.vocals)) WorshipTrackMode.vocals,
+        if (hasMode(WorshipTrackMode.mix)) WorshipTrackMode.mix,
       ];
 
   String? resolvedUrlForMode(WorshipTrackMode mode) {
     final raw = switch (mode) {
       WorshipTrackMode.instrumental when hasInstrumental => instrumentalUrl,
       WorshipTrackMode.vocals when hasVocals => vocalsUrl,
+      WorshipTrackMode.mix when hasMix => instrumentalUrl,
       _ => songUrl.isNotEmpty ? songUrl : (vocalsUrl ?? instrumentalUrl),
     };
     if (raw == null || raw.trim().isEmpty) return null;
@@ -482,6 +507,9 @@ class ActiveAudioState {
     this.queue = const [],
     this.currentIndex = -1,
     this.trackMode = WorshipTrackMode.full,
+    this.mixBalance = 0.5,
+    this.mixInstrumentalVolume = 1.0,
+    this.mixVocalsVolume = 1.0,
     this.repeatMode = AudioRepeatMode.off,
     this.isShuffled = false,
     this.autoplayEnabled = true,
@@ -509,6 +537,9 @@ class ActiveAudioState {
   final List<WorshipSongItem> queue;
   final int currentIndex;
   final WorshipTrackMode trackMode;
+  final double mixBalance;
+  final double mixInstrumentalVolume;
+  final double mixVocalsVolume;
   final AudioRepeatMode repeatMode;
   final bool isShuffled;
   final bool autoplayEnabled;
@@ -562,6 +593,9 @@ class ActiveAudioState {
     List<WorshipSongItem>? queue,
     int? currentIndex,
     WorshipTrackMode? trackMode,
+    double? mixBalance,
+    double? mixInstrumentalVolume,
+    double? mixVocalsVolume,
     AudioRepeatMode? repeatMode,
     bool? isShuffled,
     bool? autoplayEnabled,
@@ -596,6 +630,10 @@ class ActiveAudioState {
       queue: queue ?? this.queue,
       currentIndex: currentIndex ?? this.currentIndex,
       trackMode: trackMode ?? this.trackMode,
+      mixBalance: mixBalance ?? this.mixBalance,
+      mixInstrumentalVolume:
+          mixInstrumentalVolume ?? this.mixInstrumentalVolume,
+      mixVocalsVolume: mixVocalsVolume ?? this.mixVocalsVolume,
       repeatMode: repeatMode ?? this.repeatMode,
       isShuffled: isShuffled ?? this.isShuffled,
       autoplayEnabled: autoplayEnabled ?? this.autoplayEnabled,
@@ -724,6 +762,9 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       final song = parsedQueue[idx];
       final isAr = ref.read(appLanguageProvider) == AppLanguage.ar;
       final mode = WorshipTrackMode.fromName(decoded['trackMode'] as String?);
+      final rawMixBalance = (decoded['mixBalance'] as num?)?.toDouble() ?? 0.5;
+      final mixBalance = rawMixBalance.clamp(0.0, 1.0);
+      final mixGains = computeMixGains(mixBalance);
       final repeat = AudioRepeatMode.fromName(decoded['repeatMode'] as String?);
       final shuffled = decoded['isShuffled'] == true;
       final dur = song.durationSeconds != null
@@ -740,6 +781,9 @@ class AudioDockController extends Notifier<ActiveAudioState> {
         queue: parsedQueue,
         currentIndex: idx,
         trackMode: song.hasMode(mode) ? mode : WorshipTrackMode.full,
+        mixBalance: mixBalance,
+        mixInstrumentalVolume: mixGains.instrumental,
+        mixVocalsVolume: mixGains.vocals,
         repeatMode: repeat,
         isShuffled: shuffled,
         autoplayEnabled: autoplayEnabled,
@@ -762,6 +806,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       final payload = jsonEncode({
         'currentIndex': relIdx,
         'trackMode': state.trackMode.name,
+        'mixBalance': state.mixBalance,
         'repeatMode': state.repeatMode.name,
         'isShuffled': state.isShuffled,
         'queue': slice.map((s) => s.toJson()).toList(),
@@ -855,7 +900,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
             songId: prevId,
             event: 'complete',
             listenSeconds: extraSec,
-            trackMode: state.trackMode.name,
+            trackMode: state.trackMode.analyticsMode,
             source: _activeSource,
             platform: _platformTag,
           )
@@ -890,7 +935,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
               songId: song.id,
               event: 'play',
               listenSeconds: 8,
-              trackMode: state.trackMode.name,
+              trackMode: state.trackMode.analyticsMode,
               source: _activeSource,
               platform: _platformTag,
             )
@@ -958,6 +1003,29 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       bufferedPosition: Duration.zero,
       clearError: true,
     );
+
+    final handler = _handler;
+    if (handler != null) {
+      if (state.trackMode == WorshipTrackMode.mix && nextSong.hasMix) {
+        final vocalsUrl = nextSong.resolvedUrlForMode(WorshipTrackMode.vocals);
+        if (vocalsUrl != null && vocalsUrl.isNotEmpty) {
+          unawaited(
+            handler.configureMixVocals(
+              vocalsUrl: vocalsUrl,
+              instrumentalVolume: state.mixInstrumentalVolume,
+              vocalsVolume: state.mixVocalsVolume,
+              initialPosition: Duration.zero,
+              autoPlay: handler.player.playing,
+              speed: state.playbackSpeed,
+            ),
+          );
+        } else {
+          unawaited(handler.disableMix());
+        }
+      } else if (handler.isMixActive) {
+        unawaited(handler.disableMix());
+      }
+    }
 
     _persistMusicSession();
     unawaited(
@@ -1040,7 +1108,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
             artistId: seed.artistId,
             albumId: seed.albumId,
             genre: seed.genres.isNotEmpty ? seed.genres.first : null,
-            trackMode: state.trackMode.name,
+            trackMode: state.trackMode.analyticsMode,
             excludeIds: excludeIds,
             limit: 12,
           );
@@ -1392,13 +1460,34 @@ class AudioDockController extends Notifier<ActiveAudioState> {
         entries: entries,
         initialIndex: adjustedIndex,
         initialPosition: initialPosition,
-        autoPlay: autoPlay,
+        autoPlay: targetMode == WorshipTrackMode.mix ? false : autoPlay,
         loopMode: state.repeatMode.toJustAudioLoopMode,
         shuffleEnabled: state.isShuffled,
       );
 
       if (state.playbackSpeed != 1.0) {
         await handler.setSpeed(state.playbackSpeed);
+      }
+
+      if (gen != _loadGeneration) return;
+
+      if (targetMode == WorshipTrackMode.mix && activeSong.hasMix) {
+        final vocalsUrl = activeSong.resolvedUrlForMode(WorshipTrackMode.vocals);
+        if (vocalsUrl != null && vocalsUrl.isNotEmpty) {
+          await handler.configureMixVocals(
+            vocalsUrl: vocalsUrl,
+            instrumentalVolume: state.mixInstrumentalVolume,
+            vocalsVolume: state.mixVocalsVolume,
+            initialPosition: initialPosition ?? Duration.zero,
+            autoPlay: autoPlay,
+            speed: state.playbackSpeed,
+          );
+        } else {
+          await handler.disableMix();
+          if (autoPlay) unawaited(handler.play());
+        }
+      } else {
+        await handler.disableMix();
       }
 
       // Immediately pre-populate Autoplay Radio tracks if queue has <= 2 upcoming tracks!
@@ -1413,7 +1502,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
     }
   }
 
-  /// Seamlessly switches between Full Song, Instrumental, and Vocals while preserving
+  /// Seamlessly switches between Full Song, Instrumental, Vocals, and Mix while preserving
   /// the exact current playback timestamp, full native queue, and play/pause state.
   Future<void> switchTrackMode(WorshipTrackMode mode) async {
     final song = state.currentSong;
@@ -1433,6 +1522,60 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       autoPlay: shouldPlay,
       source: _activeSource,
     );
+  }
+
+  /// Smoothly slides the master Mix crossfader between:
+  /// - `0.0` = Instruments only (100% music, 0% vocals)
+  /// - `0.5` = Full Mix (100% music, 100% vocals)
+  /// - `1.0` = Vocals only (0% music, 100% vocals)
+  Future<void> setMixBalance(double balance) async {
+    final clamped = balance.clamp(0.0, 1.0);
+    final gains = computeMixGains(clamped);
+    state = state.copyWith(
+      mixBalance: clamped,
+      mixInstrumentalVolume: gains.instrumental,
+      mixVocalsVolume: gains.vocals,
+    );
+    final handler = _handler;
+    if (handler != null && state.trackMode == WorshipTrackMode.mix) {
+      await handler.setMixVolumes(
+        instrumentalVolume: gains.instrumental,
+        vocalsVolume: gains.vocals,
+      );
+    }
+    _persistMusicSession();
+  }
+
+  /// Independently adjusts the live volume of the Instrumental and/or Vocals stem
+  /// in Mix mode (used by the Fine-Tune sliders).
+  Future<void> setMixStemVolumes({
+    double? instrumental,
+    double? vocals,
+  }) async {
+    final nextInst = (instrumental ?? state.mixInstrumentalVolume).clamp(0.0, 1.0);
+    final nextVoc = (vocals ?? state.mixVocalsVolume).clamp(0.0, 1.0);
+
+    // Derive an approximate master crossfader position for visual consistency
+    final total = nextInst + nextVoc;
+    final derivedBalance = total <= 0.001
+        ? 0.5
+        : (nextVoc >= nextInst
+            ? (1.0 - (nextInst / (nextVoc * 2))).clamp(0.5, 1.0)
+            : (nextVoc / (nextInst * 2)).clamp(0.0, 0.5));
+
+    state = state.copyWith(
+      mixBalance: derivedBalance,
+      mixInstrumentalVolume: nextInst,
+      mixVocalsVolume: nextVoc,
+    );
+    final handler = _handler;
+    if (handler != null && state.trackMode == WorshipTrackMode.mix) {
+      await handler.setMixVolumes(
+        instrumentalVolume: nextInst,
+        vocalsVolume: nextVoc,
+      );
+    }
+    _persistMusicSession();
   }
 
   Future<void> speakText({
@@ -1497,6 +1640,7 @@ class AudioDockController extends Notifier<ActiveAudioState> {
       await tempFile.writeAsBytes(mp3Bytes, flush: true);
 
       final handler = _ensureHandler();
+      await handler.disableMix();
       final artUri = await _resolveLockscreenArtUri(null);
       if (gen != _loadGeneration) return;
 

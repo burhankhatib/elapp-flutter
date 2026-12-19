@@ -34,24 +34,33 @@ class QueuedAudioEntry {
 /// `AVQueuePlayer` (iOS) with zero gap and zero dependency on waking the Dart
 /// UI isolate when the phone is locked or another app is in the foreground.
 class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  ElAudioHandler({AudioPlayer? player})
+  ElAudioHandler({AudioPlayer? player, AudioPlayer? vocalsMixPlayer})
       : _player = player ??
             AudioPlayer(
               useProxyForRequestHeaders: false,
               useLazyPreparation: true,
               maxSkipsOnError: 3,
+            ),
+        _vocalsMixPlayer = vocalsMixPlayer ??
+            AudioPlayer(
+              useProxyForRequestHeaders: false,
+              useLazyPreparation: true,
             ) {
     _bindPlayerStreams();
   }
 
   final AudioPlayer _player;
+  final AudioPlayer _vocalsMixPlayer;
   StreamSubscription<PlaybackEvent>? _eventSub;
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<double>? _speedSub;
   StreamSubscription<SequenceState>? _sequenceSub;
   StreamSubscription<PositionDiscontinuity>? _discontinuitySub;
+  Timer? _mixDriftTimer;
 
+  bool _isMixActive = false;
+  String? _loadedMixVocalsUrl;
   int? _lastReportedIndex;
   bool _suppressIndexCallbacks = false;
 
@@ -65,6 +74,8 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   void Function(int? previousIndex, int? currentIndex)? onAutoAdvanceCallback;
 
   AudioPlayer get player => _player;
+  AudioPlayer get vocalsMixPlayer => _vocalsMixPlayer;
+  bool get isMixActive => _isMixActive;
 
   bool _sessionConfigured = false;
 
@@ -360,21 +371,151 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     mediaItem.add(dur != null ? item.copyWith(duration: dur) : item);
   }
 
+  /// Configures and starts the companion vocals stem synchronized with the
+  /// primary instrumental player for real-time Mix mode playback.
+  Future<void> configureMixVocals({
+    required String vocalsUrl,
+    required double instrumentalVolume,
+    required double vocalsVolume,
+    Duration? initialPosition,
+    bool autoPlay = true,
+    double speed = 1.0,
+  }) async {
+    await ensureAudioSession();
+    _isMixActive = true;
+    await _player.setVolume(instrumentalVolume.clamp(0.0, 1.0));
+    await _vocalsMixPlayer.setVolume(vocalsVolume.clamp(0.0, 1.0));
+
+    final needsLoad = _loadedMixVocalsUrl != vocalsUrl;
+    if (needsLoad) {
+      _loadedMixVocalsUrl = vocalsUrl;
+      await _vocalsMixPlayer.setLoopMode(_player.loopMode);
+      await _vocalsMixPlayer.setAudioSource(
+        AudioSource.uri(Uri.parse(vocalsUrl)),
+        initialPosition: initialPosition ?? _player.position,
+        preload: true,
+      );
+    } else if (initialPosition != null) {
+      await _vocalsMixPlayer.seek(initialPosition);
+    }
+
+    if ((speed - 1.0).abs() > 0.001) {
+      await _vocalsMixPlayer.setSpeed(speed);
+    } else {
+      await _vocalsMixPlayer.setSpeed(1.0);
+    }
+
+    if (autoPlay) {
+      final targetPos = initialPosition ?? _player.position;
+      await Future.wait([
+        _player.seek(targetPos),
+        _vocalsMixPlayer.seek(targetPos),
+      ]);
+      if (!_player.playing) {
+        unawaited(_player.play());
+      }
+      unawaited(_vocalsMixPlayer.play());
+      _startMixDriftCorrection();
+    } else {
+      await _vocalsMixPlayer.pause();
+      _stopMixDriftCorrection();
+    }
+  }
+
+  /// Updates the live stereo mix gains for instrumental and vocals stems without
+  /// interrupting playback.
+  Future<void> setMixVolumes({
+    required double instrumentalVolume,
+    required double vocalsVolume,
+  }) async {
+    await _player.setVolume(instrumentalVolume.clamp(0.0, 1.0));
+    if (_isMixActive) {
+      await _vocalsMixPlayer.setVolume(vocalsVolume.clamp(0.0, 1.0));
+    }
+  }
+
+  /// Disables dual-stem Mix mode, stops the companion vocals player, and
+  /// restores full volume on the primary player.
+  Future<void> disableMix() async {
+    _stopMixDriftCorrection();
+    _isMixActive = false;
+    _loadedMixVocalsUrl = null;
+    try {
+      await _vocalsMixPlayer.stop();
+    } catch (_) {}
+    await _player.setVolume(1.0);
+  }
+
+  void _startMixDriftCorrection() {
+    _mixDriftTimer?.cancel();
+    _mixDriftTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!_isMixActive || !_player.playing) return;
+      final primaryPos = _player.position;
+      final vocalsPos = _vocalsMixPlayer.position;
+      final driftMs = (vocalsPos - primaryPos).inMilliseconds.abs();
+      if (driftMs > 180) {
+        unawaited(_vocalsMixPlayer.seek(primaryPos));
+      }
+    });
+  }
+
+  void _stopMixDriftCorrection() {
+    _mixDriftTimer?.cancel();
+    _mixDriftTimer = null;
+  }
+
   @override
   Future<void> play() async {
     await ensureAudioSession();
+    if (_isMixActive) {
+      final pos = _player.position;
+      unawaited(_vocalsMixPlayer.seek(pos));
+      await Future.wait([
+        _player.play(),
+        _vocalsMixPlayer.play(),
+      ]);
+      _startMixDriftCorrection();
+      return;
+    }
     await _player.play();
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    _stopMixDriftCorrection();
+    if (_isMixActive) {
+      await Future.wait([
+        _player.pause(),
+        _vocalsMixPlayer.pause(),
+      ]);
+      return;
+    }
+    await _player.pause();
+  }
 
   @override
-  Future<void> seek(Duration position, {int? index}) =>
-      _player.seek(position, index: index);
+  Future<void> seek(Duration position, {int? index}) async {
+    if (_isMixActive && index == null) {
+      await Future.wait([
+        _player.seek(position),
+        _vocalsMixPlayer.seek(position),
+      ]);
+      return;
+    }
+    await _player.seek(position, index: index);
+  }
 
   @override
-  Future<void> setSpeed(double speed) => _player.setSpeed(speed);
+  Future<void> setSpeed(double speed) async {
+    if (_isMixActive) {
+      await Future.wait([
+        _player.setSpeed(speed),
+        _vocalsMixPlayer.setSpeed(speed),
+      ]);
+      return;
+    }
+    await _player.setSpeed(speed);
+  }
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
@@ -406,16 +547,16 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     final dur = _player.duration;
     final target = _player.position + const Duration(seconds: 10);
     if (dur != null && target > dur) {
-      await _player.seek(dur);
+      await seek(dur);
     } else {
-      await _player.seek(target);
+      await seek(target);
     }
   }
 
   @override
   Future<void> rewind() async {
     final target = _player.position - const Duration(seconds: 10);
-    await _player.seek(target.isNegative ? Duration.zero : target);
+    await seek(target.isNegative ? Duration.zero : target);
   }
 
   @override
@@ -436,7 +577,7 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   @override
   Future<void> skipToPrevious() async {
     if (_player.position.inSeconds >= 3) {
-      await _player.seek(Duration.zero);
+      await seek(Duration.zero);
       return;
     }
     if (_player.hasPrevious) {
@@ -450,12 +591,19 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     if (cb != null) {
       await cb();
     } else {
-      await _player.seek(Duration.zero);
+      await seek(Duration.zero);
     }
   }
 
   @override
   Future<void> stop() async {
+    _stopMixDriftCorrection();
+    _isMixActive = false;
+    _loadedMixVocalsUrl = null;
+    try {
+      await _vocalsMixPlayer.stop();
+    } catch (_) {}
+    await _player.setVolume(1.0);
     await _player.stop();
     playbackState.add(
       playbackState.value.copyWith(
@@ -467,12 +615,14 @@ class ElAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   }
 
   Future<void> disposeHandler() async {
+    _stopMixDriftCorrection();
     await _eventSub?.cancel();
     await _sequenceSub?.cancel();
     await _discontinuitySub?.cancel();
     await _stateSub?.cancel();
     await _durationSub?.cancel();
     await _speedSub?.cancel();
+    await _vocalsMixPlayer.dispose();
     await _player.dispose();
   }
 }

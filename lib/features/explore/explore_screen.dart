@@ -3033,6 +3033,8 @@ class _WorshipSongTile extends ConsumerWidget {
                       onPlay(mode: WorshipTrackMode.instrumental);
                     case 'vocals':
                       onPlay(mode: WorshipTrackMode.vocals);
+                    case 'mix':
+                      onPlay(mode: WorshipTrackMode.mix);
                     case 'lyrics':
                       onPlay(openLyrics: true);
                     case 'song_radio':
@@ -3087,6 +3089,21 @@ class _WorshipSongTile extends ConsumerWidget {
                           const Icon(Icons.mic_rounded, size: 18),
                           const SizedBox(width: 10),
                           Text(WorshipTrackMode.vocals.label(isAr)),
+                        ],
+                      ),
+                    ),
+                  if (item.hasMix)
+                    PopupMenuItem(
+                      value: 'mix',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.tune_rounded, size: 18),
+                          const SizedBox(width: 10),
+                          Text(
+                            isAr
+                                ? 'مكس (صوت وموسيقى)'
+                                : 'Mix (Vocals & Music)',
+                          ),
                         ],
                       ),
                     ),

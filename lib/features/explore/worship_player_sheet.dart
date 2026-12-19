@@ -578,13 +578,26 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
             },
           ),
 
-        // 3 Studio Listening Modes (Full Song + Instrumental + Vocals)
+        // 4 Studio Listening Modes (Full Song + Instrumental + Vocals + Mix)
         if (song != null) ...[
           const SizedBox(height: 18),
           _ListeningModeBar(
             song: song,
             activeMode: audio.trackMode,
             isAr: isAr,
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            child: audio.trackMode == WorshipTrackMode.mix && song.hasMix
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: _StudioMixPanel(
+                      audio: audio,
+                      isAr: isAr,
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
 
@@ -1121,7 +1134,7 @@ class _WorshipPlayerSheetState extends ConsumerState<WorshipPlayerSheet> {
   }
 }
 
-/// Prominent 3-option studio switcher for Full Song, Instrumental, and Vocals.
+/// Prominent 4-option studio switcher for Full Song, Instrumental, Vocals, and Mix.
 class _ListeningModeBar extends ConsumerWidget {
   const _ListeningModeBar({
     required this.song,
@@ -1171,9 +1184,13 @@ class _ListeningModeBar extends ConsumerWidget {
                               SnackBar(
                                 duration: const Duration(seconds: 2),
                                 content: Text(
-                                  isAr
-                                      ? 'نسخة "${mode.label(true)}" غير متوفرة لهذه الترنيمة.'
-                                      : '${mode.label(false)} stem is not available for this track.',
+                                  mode == WorshipTrackMode.mix
+                                      ? (isAr
+                                          ? 'وضع المكس يتطلب توفر مساري الصوت والموسيقى معاً.'
+                                          : 'Mix mode requires both Vocals and Instrumental stems.')
+                                      : (isAr
+                                          ? 'نسخة "${mode.label(true)}" غير متوفرة لهذه الترنيمة.'
+                                          : '${mode.label(false)} stem is not available for this track.'),
                                 ),
                               ),
                             );
@@ -1186,8 +1203,8 @@ class _ListeningModeBar extends ConsumerWidget {
                         },
                         child: Padding(
                           padding: EdgeInsets.symmetric(
-                            vertical: compact ? 7 : 9.5,
-                            horizontal: 6,
+                            vertical: compact ? 7 : 9,
+                            horizontal: 4,
                           ),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
@@ -1196,20 +1213,18 @@ class _ListeningModeBar extends ConsumerWidget {
                               children: [
                                 Icon(
                                   mode.icon,
-                                  size: compact ? 14.5 : 16,
+                                  size: compact ? 14 : 15.5,
                                   color: selected
                                       ? colors.primaryForeground
                                       : colors.foreground,
                                 ),
-                                const SizedBox(width: 5),
+                                const SizedBox(width: 4),
                                 Text(
-                                  compact
-                                      ? mode.shortLabel(isAr)
-                                      : mode.label(isAr),
+                                  mode.shortLabel(isAr),
                                   maxLines: 1,
                                   softWrap: false,
                                   style: TextStyle(
-                                    fontSize: compact ? 12 : 12.5,
+                                    fontSize: compact ? 11.5 : 12.5,
                                     fontWeight: selected
                                         ? FontWeight.w800
                                         : FontWeight.w600,
@@ -1234,8 +1249,472 @@ class _ListeningModeBar extends ConsumerWidget {
   }
 }
 
+/// Interactive Studio Stem Mixer allowing users to smoothly crossfade between
+/// Instruments (`0.0`), Full Mix (`0.5`), and Vocals (`1.0`), pick quick presets,
+/// or expand Fine-Tune for independent Vocals & Instruments volume faders.
+class _StudioMixPanel extends ConsumerStatefulWidget {
+  const _StudioMixPanel({
+    required this.audio,
+    required this.isAr,
+    this.compact = false,
+  });
+
+  final ActiveAudioState audio;
+  final bool isAr;
+  final bool compact;
+
+  @override
+  ConsumerState<_StudioMixPanel> createState() => _StudioMixPanelState();
+}
+
+class _StudioMixPanelState extends ConsumerState<_StudioMixPanel> {
+  bool _showFineTune = false;
+  double? _lastSnapPoint;
+
+  String _balanceCaption(double balance, bool isAr) {
+    if (balance <= 0.08) return isAr ? 'موسيقى فقط' : 'Instruments';
+    if (balance >= 0.92) return isAr ? 'صوت فقط' : 'Vocals';
+    if ((balance - 0.5).abs() <= 0.06) return isAr ? 'مكس كامل' : 'Full Mix';
+    if (balance < 0.5) return isAr ? 'تدريب (موسيقى أعلى)' : 'Practice Mix';
+    return isAr ? 'إبراز الصوت' : 'Vocal Boost';
+  }
+
+  double _applySoftDetent(double raw) {
+    if ((raw - 0.5).abs() <= 0.03) return 0.5;
+    if (raw <= 0.02) return 0.0;
+    if (raw >= 0.98) return 1.0;
+    return raw;
+  }
+
+  void _maybeHapticSnap(double value) {
+    final double? snap = (value == 0.0 || value == 0.5 || value == 1.0)
+        ? value
+        : null;
+    if (snap != null && snap != _lastSnapPoint) {
+      HapticFeedback.selectionClick();
+    }
+    _lastSnapPoint = snap;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.elColors;
+    final audio = widget.audio;
+    final isAr = widget.isAr;
+    final instPct = (audio.mixInstrumentalVolume * 100).round();
+    final vocPct = (audio.mixVocalsVolume * 100).round();
+    final balance = audio.mixBalance.clamp(0.0, 1.0);
+
+    final presets = <(String, double)>[
+      (isAr ? 'موسيقى' : 'Music', 0.0),
+      (isAr ? 'صوت 50%' : '50% Vocals', 0.25),
+      (isAr ? 'كاملة' : 'Full Mix', 0.5),
+      (isAr ? 'موسيقى 50%' : '50% Music', 0.75),
+      (isAr ? 'صوت' : 'Vocals', 1.0),
+    ];
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        widget.compact ? 10 : 14,
+        widget.compact ? 8 : 12,
+        widget.compact ? 10 : 14,
+        widget.compact ? 8 : 12,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surfaceLow,
+        borderRadius: BorderRadius.circular(widget.compact ? 14 : 18),
+        border: Border.all(
+          color: colors.primaryCyan.withValues(alpha: 0.28),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.graphic_eq_rounded,
+                size: widget.compact ? 15 : 17,
+                color: colors.primaryCyan,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _balanceCaption(balance, isAr),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: widget.compact ? 12 : 13,
+                    fontWeight: FontWeight.w800,
+                    color: colors.foreground,
+                  ),
+                ),
+              ),
+              if (!widget.compact)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _showFineTune = !_showFineTune);
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _showFineTune
+                          ? colors.primaryCyan.withValues(alpha: 0.16)
+                          : colors.surfaceHigh.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: _showFineTune
+                            ? colors.primaryCyan.withValues(alpha: 0.5)
+                            : colors.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 13,
+                          color: _showFineTune
+                              ? colors.primaryCyan
+                              : colors.mutedForeground,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isAr ? 'ضبط دقيق' : 'Fine-tune',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _showFineTune
+                                ? colors.primaryCyan
+                                : colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SizedBox(height: widget.compact ? 4 : 8),
+
+          // Master Crossfader (always LTR: Instruments ◀── Full ──▶ Vocals)
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Center detent tick mark for Full Mix (0.5)
+                IgnorePointer(
+                  child: Container(
+                    width: 2.5,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: colors.primaryCyan.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: widget.compact ? 4 : 5.5,
+                    activeTrackColor: colors.primaryCyan,
+                    inactiveTrackColor:
+                        colors.primaryCyan.withValues(alpha: 0.28),
+                    thumbColor: colors.primaryCyan,
+                    overlayColor: colors.primaryCyan.withValues(alpha: 0.16),
+                    thumbShape: RoundSliderThumbShape(
+                      enabledThumbRadius: widget.compact ? 7 : 9,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 16,
+                    ),
+                  ),
+                  child: Slider(
+                    value: balance,
+                    onChanged: (raw) {
+                      final snapped = _applySoftDetent(raw);
+                      _maybeHapticSnap(snapped);
+                      ref
+                          .read(audioDockControllerProvider.notifier)
+                          .setMixBalance(snapped);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Stem level readout row (always LTR to match slider ends)
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.piano_rounded,
+                        size: 13,
+                        color: instPct > 0
+                            ? colors.primaryCyan
+                            : colors.mutedForeground,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        isAr ? 'موسيقى $instPct%' : 'Music $instPct%',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: instPct > 0
+                              ? colors.foreground
+                              : colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      ref
+                          .read(audioDockControllerProvider.notifier)
+                          .setMixBalance(0.5);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        isAr ? 'كاملة' : 'Full',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: (balance - 0.5).abs() <= 0.04
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: (balance - 0.5).abs() <= 0.04
+                              ? colors.primaryCyan
+                              : colors.mutedForeground,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        isAr ? 'صوت $vocPct%' : 'Vocals $vocPct%',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: vocPct > 0
+                              ? colors.foreground
+                              : colors.mutedForeground,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.mic_rounded,
+                        size: 13,
+                        color: vocPct > 0
+                            ? colors.primaryCyan
+                            : colors.mutedForeground,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          if (!widget.compact) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < presets.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    Builder(
+                      builder: (context) {
+                        final preset = presets[i];
+                        final active = (balance - preset.$2).abs() <= 0.04;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            ref
+                                .read(audioDockControllerProvider.notifier)
+                                .setMixBalance(preset.$2);
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? colors.primaryCyan
+                                  : colors.card,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: active
+                                    ? colors.primaryCyan
+                                    : colors.border,
+                              ),
+                            ),
+                            child: Text(
+                              preset.$1,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: active
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: active
+                                    ? colors.primaryForeground
+                                    : colors.foreground,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: _showFineTune
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Column(
+                        children: [
+                          Divider(
+                            height: 1,
+                            color: colors.border.withValues(alpha: 0.7),
+                          ),
+                          const SizedBox(height: 10),
+                          _StemVolumeRow(
+                            icon: Icons.piano_rounded,
+                            label: isAr ? 'الموسيقى' : 'Instruments',
+                            value: audio.mixInstrumentalVolume,
+                            onChanged: (v) => ref
+                                .read(audioDockControllerProvider.notifier)
+                                .setMixStemVolumes(instrumental: v),
+                          ),
+                          const SizedBox(height: 4),
+                          _StemVolumeRow(
+                            icon: Icons.mic_rounded,
+                            label: isAr ? 'الصوت' : 'Vocals',
+                            value: audio.mixVocalsVolume,
+                            onChanged: (v) => ref
+                                .read(audioDockControllerProvider.notifier)
+                                .setMixStemVolumes(vocals: v),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StemVolumeRow extends StatelessWidget {
+  const _StemVolumeRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.elColors;
+    final pct = (value * 100).round();
+    final muted = value <= 0.001;
+
+    return Row(
+      children: [
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          padding: EdgeInsets.zero,
+          icon: Icon(
+            muted ? Icons.volume_off_rounded : icon,
+            size: 18,
+            color: muted ? colors.mutedForeground : colors.primaryCyan,
+          ),
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            onChanged(muted ? 1.0 : 0.0);
+          },
+        ),
+        SizedBox(
+          width: 78,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: muted ? colors.mutedForeground : colors.foreground,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3.5,
+              activeTrackColor: colors.primaryCyan,
+              inactiveTrackColor: colors.surfaceHigh,
+              thumbColor: colors.primaryCyan,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
+            ),
+            child: Slider(
+              value: value.clamp(0.0, 1.0),
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 38,
+          child: Text(
+            '$pct%',
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: muted ? colors.mutedForeground : colors.foreground,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Sticky mini control header displayed at the top of Lyrics & Chords tabs so users
-/// can switch between Full / Instrumental / Vocals and pause/play without leaving the lyrics!
+/// can switch between Full / Instrumental / Vocals / Mix and pause/play without leaving the lyrics!
 class _CompactStudioHeader extends ConsumerWidget {
   const _CompactStudioHeader({
     required this.audio,
@@ -1322,6 +1801,20 @@ class _CompactStudioHeader extends ConsumerWidget {
             activeMode: audio.trackMode,
             isAr: isAr,
             compact: true,
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: audio.trackMode == WorshipTrackMode.mix && song.hasMix
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _StudioMixPanel(
+                      audio: audio,
+                      isAr: isAr,
+                      compact: true,
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
           const SizedBox(height: 6),
           ClipRRect(
